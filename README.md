@@ -1,14 +1,14 @@
 <img width="1536" height="1024" alt="winx" src="https://github.com/user-attachments/assets/6c031e07-31b2-4030-8395-54d8e745d450" />
 
-# WinX for Nintendo Switch Lite
+# WinX for Nintendo Switch
 
-WinX provides the UEFI firmware, ACPI tables and microSD boot profiles for Windows 11 ARM64 on **Nintendo Switch Lite (HDH-001, Tegra T214)**. On a prepared card, select **Windows 11 Lite** in Hekate. Windows 11 Home and trimmed Pro both reached the desktop on build 22631.2861 (23H2).
+WinX provides UEFI firmware, ACPI tables and Hekate microSD boot profiles for Windows 11 ARM64. The original Nintendo Switch (T210/Icosa) and Switch Lite (T214/Hoag) have separate board-driver trees. [Icosa drivers](WindowsDrivers/t210/Icosa/README.md) · [Hoag drivers](WindowsDrivers/t214/Hoag/README.md) · [Board profiles](docs/switch-model-source-layout-ja.md)
 
-The standard Lite firmware profile uses Microsoft Basic Display. The accelerated desktop, video and game results below use the companion Mesa stack. [Firmware build](docs/hdh001-home/README.md#firmware-build) · [Tested GPU components](https://github.com/ruje0504-2/mesa-switch-woa/blob/1cf6db16e13c34de39658641b68cdf71cabc292d/tegra-x1-wddm/docs/NVDEC_1080_D3D11VA_20261117.json)
+<a id="hardware-status"></a>
 
-The hardware results below are owner-reported physical tests on the stated Lite and driver revisions. They do not establish that the current WinX UEFI image or other Switch models behave the same way. Build/QEMU checks and source-derived theoretical values are labeled separately in the [verification-status guide](docs/verification-status.md).
+## Switch Lite hardware status
 
-## Hardware status
+On the tested HDH-001, the **Windows 11 Lite** Hekate entry booted Windows 11 Home and trimmed Pro to the 23H2 desktop (build 22631.2861). The standard Lite profile uses Microsoft Basic Display. The owner verified the accelerated desktop, video and game results below with the cited companion Mesa builds. [Lite setup](docs/hdh001-home/README.md#firmware-build) · [Tested GPU components](https://github.com/ruje0504-2/mesa-switch-woa/blob/1cf6db16e13c34de39658641b68cdf71cabc292d/tegra-x1-wddm/docs/NVDEC_1080_D3D11VA_20261117.json) · [Verification guide](docs/verification-status.md)
 
 | Feature | Result on the tested Lite |
 | --- | --- |
