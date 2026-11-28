@@ -11,7 +11,11 @@
 //
 //
 
+#if __has_include(<AsmMacroLib.h>)
 #include <AsmMacroLib.h>
+#else
+#include <AsmMacroIoLibV8.h>
+#endif
 #include <Library/ArmLib.h>
 
 ASM_FUNC(ArmPlatformPeiBootAction)

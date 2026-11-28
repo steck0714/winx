@@ -2,8 +2,13 @@
 
 #include <Base.h>
 #include <IndustryStandard/Acpi.h>
-#include <AcpiHelperMacros.h>
 #include <Library/AcpiLib.h>
+
+#if __has_include(<AcpiHelperMacros.h>)
+#include <AcpiHelperMacros.h>
+#else
+#define ACPI_NULL_GAS NULL_GAS
+#endif
 
 #include "Platform.h"
 
