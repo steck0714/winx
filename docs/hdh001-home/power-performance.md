@@ -10,6 +10,8 @@ The native PMC restart build passed with fan tracing disabled. On 2026-11-09, **
 
 ## Current DVFS integration — 2026-11-15
 
+The readings in this section apply to the tested Lite with Fan 1.0.0.33 and the paired firmware. The exact board-driver revision is available in the [companion checkout](../../WindowsDrivers/README.md#companion-lite-driver-revision).
+
 | Component | Current work / evidence |
 |---|---|
 | CPU/GPU | Seven Noble profiles, independent saved user choice; Handheld first-use/reset default. GPU source remains in mesa-switch-woa |

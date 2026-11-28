@@ -28,13 +28,23 @@
 #include <Protocol/EsrtManagement.h>
 #include <Protocol/GraphicsOutput.h>
 #include <Protocol/LoadedImage.h>
+
 #include <Protocol/PciIo.h>
 #include <Protocol/PciRootBridgeIo.h>
 #include <Guid/EventGroup.h>
 #include <Guid/TtyTerm.h>
 
 #include <Device/TouchPanel.h>
+#include "../../Drivers/SidebandButtonDxe/SwitchSidebandButtons.h"
 #include "PlatformBm.h"
+#include "SwitchBootMenu.h"
+#include "SwitchVisuals.h"
+
+#ifdef SWITCH_GRUB_MENU
+STATIC EFI_GUID mWinxGrubFileGuid = {
+  0x55A3E7B2, 0x1B1F, 0x4C49, { 0x9D, 0x41, 0x35, 0x75, 0x2E, 0xE6, 0x38, 0xA1 }
+};
+#endif
 
 #define DP_NODE_LEN(Type) { (UINT8)sizeof (Type), (UINT8)(sizeof (Type) >> 8) }
 
@@ -104,6 +114,7 @@ typedef struct {
 #pragma pack ()
 
 STATIC TOUCH_DEVICE_PATH mTouchPanel = TOUCH_DEVICE_PATH_INIT;
+STATIC WINX_SWITCH_BUTTON_DEVICE_PATH mSidebandKeyboard = WINX_SWITCH_BUTTON_DEVICE_PATH_INIT;
 
 STATIC PLATFORM_USB_KEYBOARD mUsbKeyboard = {
   //
@@ -330,13 +341,12 @@ AddOutput (
     ReportText));
 }
 
-#ifndef SWITCH_LITE_BOOT_SD
-STATIC
 VOID
 PlatformRegisterFvBootOption (
   CONST EFI_GUID                   *FileGuid,
   CHAR16                           *Description,
-  UINT32                           Attributes
+  UINT32                           Attributes,
+  UINTN                            Position
   )
 {
   EFI_STATUS                        Status;
@@ -386,15 +396,13 @@ PlatformRegisterFvBootOption (
                   );
 
   if (OptionIndex == -1) {
-    Status = EfiBootManagerAddLoadOptionVariable (&NewOption, MAX_UINTN);
+    Status = EfiBootManagerAddLoadOptionVariable (&NewOption, Position);
     ASSERT_EFI_ERROR (Status);
   }
   EfiBootManagerFreeLoadOption (&NewOption);
   EfiBootManagerFreeLoadOptions (BootOptions, BootOptionCount);
 }
 
-
-#endif
 
 STATIC
 VOID
@@ -407,6 +415,13 @@ PlatformRegisterOptionsAndKeys (
   EFI_INPUT_KEY                F2;
   EFI_INPUT_KEY                Esc;
   EFI_BOOT_MANAGER_LOAD_OPTION BootOption;
+
+#ifdef SWITCH_GRUB_MENU
+  // The opt-in multi-OS profile boots GRUB first; its menu chooses Windows/Linux.
+  PlatformRegisterFvBootOption (
+    &mWinxGrubFileGuid, L"WinX Multi-OS (GRUB)", LOAD_OPTION_ACTIVE, 0
+    );
+#endif
 
   //
   // Register ENTER as CONTINUE key
@@ -508,6 +523,22 @@ PlatformBootManagerBeforeConsole (
   EfiBootManagerUpdateConsoleVariable (ConIn,
     (EFI_DEVICE_PATH_PROTOCOL *)&mTouchPanel, NULL);
 
+  // Add the Switch volume/power button keyboard so EFI applications such as
+  // GRUB receive standard arrow and Enter keystrokes through ConIn.
+  {
+    WINX_SWITCH_BUTTON_PROTOCOL  *Buttons;
+
+    Buttons = NULL;
+    Status = gBS->LocateProtocol (&gWinXSidebandButtonProtocolGuid, NULL, (VOID **)&Buttons);
+    if (!EFI_ERROR (Status) && (Buttons != NULL)) {
+      EfiBootManagerUpdateConsoleVariable (
+        ConIn,
+        (EFI_DEVICE_PATH_PROTOCOL *)&mSidebandKeyboard,
+        NULL
+        );
+    }
+  }
+
   //
   // Add the hardcoded serial console device path to ConIn, ConOut, ErrOut.
   //
@@ -549,6 +580,8 @@ PlatformBootManagerAfterConsole (
 {
   ESRT_MANAGEMENT_PROTOCOL      *EsrtManagement;
   EFI_STATUS                    Status;
+  EFI_STATUS                    LogoStatus;
+  EFI_STATUS                    SplashStatus;
   EFI_GRAPHICS_OUTPUT_PROTOCOL  *GraphicsOutput;
   UINTN                         FirmwareVerLength;
   UINTN                         PosX;
@@ -559,14 +592,15 @@ PlatformBootManagerAfterConsole (
   //
   // Show the splash screen.
   //
-  Status = BootLogoEnableLogo ();
-  if (EFI_ERROR (Status)) {
+  LogoStatus = BootLogoEnableLogo ();
+  SplashStatus = WinxVisualsShowFirmwareSplash ();
+  if (EFI_ERROR (SplashStatus) && EFI_ERROR (LogoStatus)) {
     if (FirmwareVerLength > 0) {
       Print (VERSION_STRING_PREFIX L"%s\n",
         PcdGetPtr (PcdFirmwareVersionString));
     }
     Print (L"Press ESCAPE for boot options ");
-  } else if (FirmwareVerLength > 0) {
+  } else if (EFI_ERROR (SplashStatus) && (FirmwareVerLength > 0)) {
     Status = gBS->HandleProtocol (gST->ConsoleOutHandle,
                     &gEfiGraphicsOutputProtocolGuid, (VOID **)&GraphicsOutput);
     if (!EFI_ERROR (Status)) {
@@ -606,8 +640,15 @@ PlatformBootManagerAfterConsole (
   // Register UEFI Shell
   //
   PlatformRegisterFvBootOption (
-    &gUefiShellFileGuid, L"UEFI Shell", LOAD_OPTION_ACTIVE
+    &gUefiShellFileGuid, L"UEFI Shell", LOAD_OPTION_ACTIVE, MAX_UINTN
     );
+
+  // Hekate -> BL33 now presents a Switch-specific selector by default. The
+  // EDK2 firmware menu remains available from the selector (Esc).
+  Status = SwitchBootMenuRun (NULL, NULL, NULL);
+  if (EFI_ERROR (Status)) {
+    Print (L"Switch boot menu unavailable (%r); returning to UEFI boot flow.\r\n", Status);
+  }
 }
 
 #endif

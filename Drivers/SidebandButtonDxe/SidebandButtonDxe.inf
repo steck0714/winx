@@ -10,6 +10,7 @@
 
 [Sources.common]
   SidebandButtons.c
+  SwitchSidebandButtons.h
 
 [Packages]
   ArmPkg/ArmPkg.dec
@@ -33,12 +34,13 @@
   I2cLib
   Max7762xPmicLib
   DevicePathLib
+  IoLib
 
 [Protocols]
-  gEfiDriverBindingProtocolGuid
+  gEfiDevicePathProtocolGuid
   gEfiSimpleTextInProtocolGuid
-  gEfiSimpleTextInputExProtocolGuid
   gPmicProtocolGuid
+  gWinXSidebandButtonProtocolGuid
 
 [Depex]
   gPmicProtocolGuid
