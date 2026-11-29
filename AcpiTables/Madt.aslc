@@ -17,7 +17,9 @@
 #include <Library/PcdLib.h>
 
 #include <IndustryStandard/Acpi.h>
+#if __has_include(<AcpiHelperMacros.h>)
 #include <AcpiHelperMacros.h>
+#endif
 
 #include "Platform.h"
 

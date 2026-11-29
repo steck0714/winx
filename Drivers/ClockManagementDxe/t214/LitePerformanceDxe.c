@@ -9,6 +9,8 @@
 #include <Library/UefiBootServicesTableLib.h>
 #include <Library/I2cLib.h>
 #include <Tegra214Performance.h>
+#include <Tegra214Dfll.h>
+#include <Tegra214Emc.h>
 #include "EmcPolicy.h"
 
 #define ENV_ADDRESS 0xA9FC0000UL
@@ -88,6 +90,31 @@ STATIC EFI_STATUS ReadRate (UINT64 *Rate)
   return Bpmp (MRQ_CLK, &Request, sizeof (Request), Rate, sizeof (*Rate));
 }
 
+STATIC VOID PublishEmcChannel (VOID)
+{
+  LITE_EMC_HANDOFF *Handoff = (LITE_EMC_HANDOFF *)LITE_EMC_HANDOFF_ADDRESS;
+  ZeroMem (Handoff, sizeof (*Handoff));
+  Handoff->Version = LITE_EMC_HANDOFF_VERSION;
+  Handoff->Size = sizeof (*Handoff);
+  Handoff->Hidrev = MmioRead32 (0x70000804);
+  Handoff->Sku = MmioRead32 (0x7000F910) & 0xFF;
+  Handoff->Channel = LITE_EMC_CHANNEL;
+  Handoff->GpuSpeedo = MmioRead32 (0x7000F930);
+  Handoff->SocSpeedo = MmioRead32 (0x7000F934);
+  /* Switchroot mail_t210.c GET handshake: select the threaded channel in
+   * TRIGGER0, then read its own RESULT. Never clear another owner's token.
+   * This records a resource assignment; it sends no EMC clock request.
+   */
+  if (((MmioRead32 (SEMAPHORE) >> (LITE_EMC_CHANNEL * 2)) & 3U) == 2U) {
+    MmioWrite32 (ATOMICS_TRIGGER, (LITE_EMC_CHANNEL << 16) | 4U);
+    MemoryFence ();
+    Handoff->MailAddress = MmioRead32 (ATOMICS_RESULT0 + LITE_EMC_CHANNEL * 4);
+    Handoff->Magic = LITE_EMC_HANDOFF_MAGIC;
+    if (!LiteEmcHandoffValid (Handoff)) Handoff->Magic = 0;
+  }
+  WriteBackDataCacheRange (Handoff, sizeof (*Handoff));
+}
+
 EFI_STATUS EFIAPI
 LitePerformanceInitialize (EFI_HANDLE Image, EFI_SYSTEM_TABLE *SystemTable)
 {
@@ -107,6 +134,24 @@ LitePerformanceInitialize (EFI_HANDLE Image, EFI_SYSTEM_TABLE *SystemTable)
   Probe31 = i2c_xfer_packet (I2C_5, 0x31, &Register, 1, &CoreReg, 1) != 0;
   Probe33 = i2c_xfer_packet (I2C_5, 0x33, &Register, 1, &CoreReg, 1) != 0;
   Config->PmicAddress = Probe31 != Probe33 ? (Probe31 ? 0x31 : 0x33) : 0;
+  // Publish fused characterization, without enabling DFLL or changing clocks.
+  // The Windows driver validates this record and owns later DFLL transitions.
+  {
+    LITE_DFLL_HANDOFF *Dfll = (LITE_DFLL_HANDOFF *)LITE_DFLL_HANDOFF_ADDRESS;
+    ZeroMem (Dfll, sizeof (*Dfll));
+    Dfll->Version = LITE_DFLL_HANDOFF_VERSION;
+    Dfll->Size = sizeof (*Dfll);
+    Dfll->Hidrev = MmioRead32 (0x70000804);
+    Dfll->Sku = MmioRead32 (0x7000F910) & 0xFF;
+    Dfll->CpuSpeedo = MmioRead32 (0x7000F914);
+    Dfll->CpuProcessId = Dfll->CpuSpeedo < 1650U ? 0U : 1U;
+    Dfll->PmicAddress = Config->PmicAddress;
+    Dfll->ClockMKhz = LiteDfllClockMKhz (MmioRead32 (0x60006050), MmioRead32 (0x6000655C));
+    if (Dfll->Sku == 0x83 && Dfll->CpuSpeedo > 0 && Dfll->CpuSpeedo <= 5000U &&
+        Dfll->PmicAddress != 0 && Dfll->ClockMKhz != 0)
+      Dfll->Magic = LITE_DFLL_HANDOFF_MAGIC;
+    WriteBackDataCacheRange (Dfll, sizeof (*Dfll));
+  }
   Config->BootPllx = MmioRead32 (0x600060E0);
   Config->BootPolicy = MmioRead32 (0x60006020);
   Config->Status = LitePerfBadConfig;
@@ -114,7 +159,8 @@ LitePerformanceInitialize (EFI_HANDLE Image, EFI_SYSTEM_TABLE *SystemTable)
   Config->CpuKhz = EnvNumber ("cpu_oc", 0);
   Config->RamKhz = EnvNumber ("ram_oc", 1600000);
   if ((Config->CpuKhz != 0 && Config->CpuKhz != LITE_CPU_KHZ) ||
-      (Config->RamKhz != 1600000 && Config->RamKhz != LITE_RAM_KHZ)) goto Done;
+      (Config->RamKhz != 1600000 && Config->RamKhz != 2100000 && Config->RamKhz != 2133000 &&
+       Config->RamKhz != LITE_RAM_KHZ)) goto Done;
   Config->Status = LitePerfNoBpmp;
   if (!WaitChannel (2)) { mLastBpmp = -110; goto Done; }
   // TRIGGER0 accepts commands; RESULT0 is read-only command output.
@@ -167,6 +213,7 @@ LitePerformanceInitialize (EFI_HANDLE Image, EFI_SYSTEM_TABLE *SystemTable)
   Config->RamActualKhz = (UINT32)(Rate / 1000);
   Config->Status = Config->RamActualKhz == Config->RamKhz ? LitePerfReady : LitePerfRateMismatch;
 Done:
+  PublishEmcChannel ();
   Config->BpmpError = (UINT32)mLastBpmp;
   Config->Magic = LITE_PERF_MAGIC;
   WriteBackDataCacheRange (Config, sizeof (*Config));

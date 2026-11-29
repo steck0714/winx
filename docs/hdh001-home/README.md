@@ -30,7 +30,7 @@ git clone --branch hdh001-hekate-sd --recurse-submodules \
   https://github.com/ruje0504-2/winx.git NintendoSwitchPkg
 ```
 
-The shell examples below start in `switch-lite-build`, the directory containing `NintendoSwitchPkg`, unless a command explicitly changes directory. Use a workspace path without spaces. The remaining `efifs` submodule is optional and read-only. The Lite Windows build selects `WindowsDrivers/t214/Hoag/drivers/SwitchLiteTouch`, which matches SWOA0502; the original SwitchTouch implementation remains in the T210 snapshot.
+The shell examples below start in `switch-lite-build`, the directory containing `NintendoSwitchPkg`, unless a command explicitly changes directory. Use a workspace path without spaces. The `efifs` submodule is optional and read-only. The [paired Lite driver revision](../../WindowsDrivers/README.md#companion-lite-driver-revision) is an optional checkout for reproducing the November hardware results. The Lite Windows build selects `WindowsDrivers/t214/Hoag/drivers/SwitchLiteTouch`, which matches SWOA0502; the original SwitchTouch implementation remains in the T210 snapshot.
 
 The current target generator supports this specific layout:
 
@@ -60,7 +60,7 @@ By default, firmware and Windows present only WINARM as an active MBR partition.
 
 ## 2. Assemble the complete driver kit
 
-Use the matching ARM64 firmware and signed drivers. The latest owner-tested combination includes **nvtsdhc 0.5.0.3** and **switchbt 1.0.0.19**, with desktop boot and Bluetooth working. Actual DDR200 selection and throughput still need runtime evidence. Each driver directory must contain its final `.inf`, `.sys` and `.cat`; signing the SYS must precede catalog generation. The installation scripts expect these directory names:
+Use the matching ARM64 firmware and signed drivers. The current inventory includes **nvtsdhc 0.5.1.1**, **switchbt 1.0.0.19** and **switchwifi 0.5.7.0**. The SD update passed a planned boot, Code 0/hash verification and an 8 MiB write/flush/readback check; it runs SDR104 after a rejected one-tap DDR200 window. Bluetooth/Wi-Fi basic operation retain their earlier owner acceptance. Actual DDR200 operation, throughput and crash-dump capture remain unverified. Each driver directory must contain its final `.inf`, `.sys` and `.cat`; signing the SYS must precede catalog generation. The installation scripts expect these directory names:
 
 ```text
 Stage6Kit/
@@ -240,7 +240,7 @@ call Install-LiteTouch.cmd offline W:\
 call Install-LiteSystem.cmd offline W:\
 ```
 
-These commands cover the touch/controller and complete system kit. They retain the existing certificate requirement. An nvtsdhc update is a separate boot-critical operation: stage its signed INF offline with DISM and confirm the selected package and active SYS version. If the card header or partition view changes, update BL33 and the miniport together before booting. If only the miniport implementation changes and the header/view is identical, retain the matching working BL33. The 0.5.0.3 update used that unchanged FAT32-visible view.
+These commands cover the touch/controller and complete system kit. They retain the existing certificate requirement. An nvtsdhc update is a separate boot-critical operation: use its complete signed INF/SYS/CAT package through offline DISM or online PnPUtil, then restart if requested and verify both the selected INF version and active SYS hash. A prior bound INF labelled 0.4.0.1 had a separately replaced SYS, so the package label alone was misleading. Back up the live SYS as well as the exported DriverStore package. If the card header or partition view changes, update BL33 and the miniport together before booting. If only the miniport implementation changes and the header/view is identical, retain the matching working BL33. The 0.5.1.1 package keeps that FAT32-visible view and adds SDR104/DDR200 crash-dump takeover; actual dump capture requires separate validation.
 
 When a release requires new firmware, replace the matching files under `switchroot/woa-lite-home/` while the card is connected to the maintenance computer. Keep the existing Hekate name and settings. Check the installed driver version in Device Manager or `pnputil /enum-drivers` after boot; successful DISM staging alone does not prove the active device selected the new driver.
 
@@ -453,6 +453,6 @@ Build Windows packages with LLVM `clang-cl` / `lld-link` and ARM64 WDK/SDK heade
 | Wi-Fi | [SwitchWifi build and packaging](https://github.com/ruje0504-2/Windows-for-Switch-Drivers/blob/hdh001-winarm-bounded-write/drivers/SwitchWifi/README.md#build-and-test) using KMDF 1.33 / NetAdapterCx 2.2 / WiFiCx 1.0 |
 | Desktop checks | [LiteTouch/build-check.sh](../../LiteTouch/build-check.sh) and [LitePerformanceCheck/build.sh](../../Tools/LitePerformanceCheck/build.sh) |
 
-The shell helper's `winarm` profile is the earlier 3.3 V profile; use `winarm-sdr104` for SDR104/ADMA2. To reproduce the DDR200-enabled 0.5.0.3 build, compile with all three definitions: `NV_T210_LITE_WINARM_WRITE=1`, `NV_T214_SDR104=1`, and `NV_T214_DDR200=1`. The helper does not currently expose a DDR200 preset. The Windows `tools/Build-Driver.ps1` accepts these through `-Defines 'NV_T210_LITE_WINARM_WRITE=1','NV_T214_SDR104=1','NV_T214_DDR200=1'`. Use a separate output directory and the same generated card header. The INF version alone does not select a timing mode. [DDR200 build and runtime status](https://github.com/ruje0504-2/Windows-for-Switch-Drivers/blob/hdh001-winarm-bounded-write/drivers/Tegra210Sdhc/README.md#t214-ddr200-candidate-0501)
+The shell helper's `winarm` profile is the earlier 3.3 V profile; use `winarm-sdr104` for SDR104/ADMA2. To reproduce the DDR200-enabled 0.5.1.1 build, compile with all three definitions: `NV_T210_LITE_WINARM_WRITE=1`, `NV_T214_SDR104=1`, and `NV_T214_DDR200=1`. The helper does not currently expose a DDR200 preset. The Windows `tools/Build-Driver.ps1` accepts these through `-Defines 'NV_T210_LITE_WINARM_WRITE=1','NV_T214_SDR104=1','NV_T214_DDR200=1'`. Use a separate output directory and the same generated card header. The INF version alone does not select a timing mode. [DDR200 and dump diagnostics](https://github.com/ruje0504-2/Windows-for-Switch-Drivers/blob/hdh001-winarm-bounded-write/drivers/Tegra210Sdhc/README.md#ddr200-fallback-evidence-0511)
 
 Sign every final SYS, generate the CAT from the exact INF/SYS bytes with the package's CDF and MakeCat, then sign the CAT. Keep the public certificate with the kit. Build success, package installation and physical acceptance are separate results; consult the linked device notes for the current evidence. Earlier debugging history remains in Git.

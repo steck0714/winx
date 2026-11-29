@@ -13,6 +13,7 @@ typedef uint8_t UINT8;
 typedef uint32_t UINT32;
 typedef size_t UINTN;
 typedef int BOOLEAN;
+typedef void VOID;
 static UINT8 reg[256];
 static unsigned writes, fail_write, delay;
 static int fail_read, no_power_good;
@@ -36,7 +37,7 @@ static void reset(void) {
     writes=fail_write=delay=0;fail_read=no_power_good=0;
 }
 int main(void) {
-    T214_PCIE_SUPPLY s={0};reset();
+    WIFI_PCIE_POWER_STATE s={0};reset();
     assert(T214PcieSupplyEnable(&s) && s.Changed && reg[0x25]==0xc8 && reg[0x47]==0xf8);
     assert(s.Config==0x0a && s.PowerStatus==8 && delay>=50);
     assert(T214PcieSupplyRestore(&s) && !s.Changed && reg[0x25]==0x0a && reg[0x47]==0xf8);

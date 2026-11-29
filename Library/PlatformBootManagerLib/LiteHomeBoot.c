@@ -139,7 +139,7 @@ CheckWifiBeforeWindows (VOID)
         break;
       }
       EFI_SIMPLE_TEXT_OUTPUT_PROTOCOL *Console = gST->ConOut;
-      T214_PCIE_SUPPLY Supply;
+      WIFI_PCIE_POWER_STATE Supply;
       ZeroMem (&Supply, sizeof (Supply));
       i2c_init (I2C_5);
       if ((MmioRead32 (0x70000804) & 0xFFF0) != 0x2120 || !T214PcieSupplyEnable (&Supply)) {

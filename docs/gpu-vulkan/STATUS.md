@@ -1,24 +1,24 @@
-# Native Vulkan on Switch Lite
+# GM20B graphics on Switch Lite
 
-> Evidence scope: physical results below are from the paired `vulkan-test` project branch. They are not WinX firmware or iPadOS tests. Values inferred from source, build configuration, or documentation remain theoretical unless labeled as a physical result. See the [verification guide](../verification-status.md).
+The Windows ARM64 WDDM driver and Mesa NVK port for HDH-001 (T214) are maintained on the companion project's `tgd3d-vulkan` branch. The standard WinX Lite profile uses Microsoft Basic Display. [Current hardware status](https://github.com/ruje0504-2/mesa-switch-woa/blob/tgd3d-vulkan/tegra-x1-wddm/docs/STATUS.md) · [WinX integration guide](https://github.com/ruje0504-2/mesa-switch-woa/blob/tgd3d-vulkan/tegra-x1-wddm/docs/PORTING.md)
 
-The paired project reports a native Vulkan triangle on Switch Lite (HDH-001 / T214 / GM20B) with an off-screen readback. DWM acceleration and hardware presentation remain open. This report must not be generalized to every Switch model or to WinX.
+## Results on the tested Lite
 
-## Reported physical results
+The owner verified DWM window interaction and a five-minute native ARM64 Vulkan `vkcube` run with the fixed-landscape companion stack. PAL4 later reached a game scene, and Warcraft III reached a map. The Warcraft III photograph shows approximately 12 FPS at the captured moment. Game performance and PAL4 audio remain open. [Vulkan window test](https://github.com/ruje0504-2/mesa-switch-woa/blob/1cf6db16e13c34de39658641b68cdf71cabc292d/tegra-x1-wddm/docs/VKCUBE_ACCEPTANCE_20261116.md) · [Game results, photo and PAL4 follow-up](GAMES_20261127.md)
+
+## Earlier off-screen results
+
+The `vulkan-test` branch recorded these hardware observations before the desktop and game runs. At that stage, general command and residency validation, per-engine reset and resubmission were still open.
 
 | Build | Reported result | What it does not establish |
 | --- | --- | --- |
 | .87 | A one-boot KMD accepted NVK packets of 7,500, 148, and 1,556 bytes. Draw fence 27 completed; recovery status was 0. Readback matched 300 red pixels, 724 blue pixels, and 128 guard bytes. | WinX integration, Windows DWM, display presentation, or other Switch models. |
 | .59 / ABI 31 | Ordered page-table updates, TLB flush, fill/copy and draw diagnostics completed; both 4,000-byte regions and all 48 guard words matched. | A Vulkan API draw, live VidMm, or a general-purpose graphics driver. |
 
-These values are reported by that project; they have not been reproduced by this WinX worktree. Build and host fixture results are not physical-device evidence.
 
-## Current limits and next work
+## Verification scope
 
-- The paired project still lists general NVK command-class, address, and residency validation, plus per-engine reset and resubmission, as open.
-- DWM and hardware presentation need the Direct3D resource/draw path, shared surfaces, monitored fences, and display integration.
-- GM20B code can be shared across T210/T214 only where the hardware contract matches. Board clocks, power, interrupts, memory and display paths require separate source evidence and device validation. See the [Switch GPU SKU matrix](SKU-PORTING.md).
-- WinX's current iPadOS work is design/status documentation. It does not contain a verified XNU loader or prove iPadOS boots from WinX.
+These physical results apply to the cited Lite hardware and driver builds. Other Switch models require their own clock, power, interrupt, memory and display validation. The WinX iPadOS work remains at the design and documentation stage. [Verification guide](../verification-status.md) · [Switch GPU SKU matrix](SKU-PORTING.md)
 
 ## References
 

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: BSD-2-Clause-Patent
 #include <Uefi.h>
-#include <Device/T210.h>
 #include <Foundation/Types.h>
+#include <Device/T210.h>
 #include <Library/GpioLib.h>
 #include <Library/IoLib.h>
 #include <Library/UefiBootServicesTableLib.h>

@@ -1,3 +1,7 @@
 [submodule "efifs"]
 	path = efifs
 	url = https://github.com/pbatard/efifs.git
+[submodule "Hoag-companion"]
+	path = WindowsDrivers/t214/Hoag-companion
+	url = https://github.com/ruje0504-2/Windows-for-Switch-Drivers.git
+	update = none
