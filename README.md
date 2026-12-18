@@ -1,8 +1,8 @@
 <img width="1536" height="1024" alt="winx" src="docs/images/winx-banner.png" />
 
-# WinX for Nintendo Switch
+# WinX for T210/T214
 
-WinX provides UEFI firmware, ACPI tables and Hekate microSD boot profiles for Windows 11 ARM64. The original Nintendo Switch (T210/Icosa) and Switch Lite (T214/Hoag) have separate board-driver trees. [Icosa drivers](WindowsDrivers/t210/Icosa/README.md) · [Hoag drivers](WindowsDrivers/t214/Hoag/README.md) · [Board profiles](docs/switch-model-source-layout-ja.md)
+WinX provides UEFI firmware, ACPI tables and Hekate microSD boot profiles for Windows 11 ARM64. The original T210/Icosa and Switch Lite T214/Hoag have separate board-driver trees. [Icosa drivers](WindowsDrivers/t210/Icosa/README.md) · [Hoag drivers](WindowsDrivers/t214/Hoag/README.md) · [Board profiles](docs/switch-model-source-layout-ja.md)
 
 <a id="hardware-status"></a>
 
