@@ -188,7 +188,10 @@ static BOOLEAN addr_aligned(struct bounce_buffer *state)
 
 static BOOLEAN addr_lower_32bit(struct bounce_buffer *state)
 {
-	if (((UINTN) state->bounce_buffer) < LowMemoryTop)
+	// The whole buffer must sit below the limit, not only its first byte: a buffer that starts just under
+	// LowMemoryTop and runs across it would otherwise be handed to the DMA engine as is.
+	if (((UINTN) state->bounce_buffer) < LowMemoryTop &&
+	    state->len_aligned <= LowMemoryTop - (UINTN) state->bounce_buffer)
 	{
 		return TRUE;
 	}

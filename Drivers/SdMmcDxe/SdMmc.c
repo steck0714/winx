@@ -63,6 +63,63 @@ struct blk_desc mBlkDesc;
 // Data path state. mSdFast is set once the card is fully initialised: from then on the 1 ms
 // pacing delay after every command is dropped (it capped a 32 KiB read at ~6 MiB/s).
 BOOLEAN mSdFast = FALSE;
+
+#ifdef SWITCH_SD_FAST
+// High-speed (50 MHz) SD with automatic fallback. HS is tried first; if the card does not come up or the
+// read check below fails, HS is switched off for the rest of the boot and the card is brought up again at the
+// default speed (25 MHz), which is what every build without SWITCH_SD_FAST uses. Untested on hardware.
+STATIC BOOLEAN mSdHsAllowed = TRUE;
+
+extern ulong mmc_bread (UINT64 start, UINT64 blkcnt, void *dst);
+
+// Read a few 128 KiB regions twice at the new clock; any failed read or any mismatch between the two reads
+// (a sampling error that slipped past the CRC) means HS is not reliable on this card/board.
+STATIC BOOLEAN
+SdHighSpeedVerify (
+  VOID
+  )
+{
+  UINT64   Lba[4];
+  UINT64   Total = mBlkDesc.lba;
+  UINTN    Count = 256, I, Bytes;
+  UINT8    *A, *B;
+  BOOLEAN  Ok = TRUE;
+
+  if (Total == 0 || mBlkDesc.blksz == 0) {
+    return FALSE;
+  }
+  if (Total < Count) {
+    Count = (UINTN) Total;
+  }
+
+  Bytes = Count * mBlkDesc.blksz;
+  if (Bytes > MAX_UINTN / 2) {
+    SdLog (L"[SDDIAG] HS verify size overflow; using default speed\r\n");
+    return FALSE;
+  }
+  A = AllocatePool (Bytes * 2);
+  if (A == NULL) {
+    SdLog (L"[SDDIAG] HS verify allocation failed; using default speed\r\n");
+    return FALSE;
+  }
+
+  B = A + Bytes;
+  Lba[0] = 0;
+  Lba[1] = MIN (Total / 4, Total - Count);
+  Lba[2] = MIN (Total / 2, Total - Count);
+  Lba[3] = Total - Count;
+  for (I = 0; I < 4 && Ok; ++I) {
+    if (mmc_bread (Lba[I], Count, A) != Count || mmc_bread (Lba[I], Count, B) != Count ||
+        CompareMem (A, B, Bytes) != 0) {
+      SdLog (L"[SDDIAG] HS verify FAILED at LBA %ld\r\n", (INT64) Lba[I]);
+      Ok = FALSE;
+    }
+  }
+
+  FreePool (A);
+  return Ok;
+}
+#endif
 #define SD_DMA_BUF_PAGES   128                       // 512 KiB persistent bounce buffer
 #define SD_DMA_BUF_SIZE    (SD_DMA_BUF_PAGES * EFI_PAGE_SIZE)
 STATIC VOID *mDmaBuf = NULL;
@@ -205,6 +262,10 @@ SdCardInserted (
     return (gpio_read (GPIO_PORT_Z, GPIO_PIN_1) == 0);
 }
 
+#include "SdMmcSoc.h"
+
+STATIC SD_SOC_CFG  mSoc;      // filled in SdMmcDxeInitialize()
+
 STATIC
 VOID
 SdPowerOff (
@@ -240,9 +301,9 @@ SdPowerOn (
     // Deep loopback for the CLK pad so reads work.
     MmioWrite32 (APB_MISC_SDMMC1_CLK_LPBK, 1);
 
-    // T210B01 uses Schmitt inputs on all six pins and no pull-down on CLK.
-    UINT32 SdInput = PINMUX_DRIVE_2X_V | PINMUX_INPUT_ENABLE_V | (1U << 12);
-    MmioWrite32 (PINMUX_SDMMC1_CLK, SdInput);
+    // T210B01: Schmitt inputs on all six pins and no pull on CLK.  T210 (Erista): plain inputs, CLK pulled down.
+    UINT32 SdInput = PINMUX_DRIVE_2X_V | PINMUX_INPUT_ENABLE_V | (mSoc.IsB01 ? (1U << 12) : 0);
+    MmioWrite32 (PINMUX_SDMMC1_CLK, SdInput | (mSoc.IsB01 ? 0 : PINMUX_PULL_DOWN_V));
     for (UINTN Pin = PINMUX_SDMMC1_CMD; Pin <= PINMUX_SDMMC1_DAT0; Pin += 4) {
         MmioWrite32 (Pin, SdInput | PINMUX_PULL_UP_V);
     }
@@ -272,30 +333,28 @@ SdPowerOn (
     }
     udelay (1000);
 
+    // T210 (Erista): set the pad slew codes to get a good quality clock (hekate _sdmmc_config_sdmmc1()).
+    if (!mSoc.IsB01) {
+        MmioWrite32 (APB_MISC_SDMMC1_PADCTRL, (MmioRead32 (APB_MISC_SDMMC1_PADCTRL) & 0xFFFFFFF) | 0x50000000);
+        (VOID) MmioRead32 (APB_MISC_SDMMC1_PADCTRL);
+        udelay (1000);
+    }
+
 
 }
 
-// Vendor/pad setup that has to follow a controller "reset all" (hekate sdmmc_init()).
+// Pad auto calibration (hekate _sdmmc_autocal_execute()).  Run once from SdVendorInit() and, on T210 (Erista),
+// again each time the card clock is enabled (hekate "periodic_calibration"; see tegra_mmc_change_clock()).
 STATIC
 VOID
-SdVendorInit (
-    VOID
+SdPadAutoCal (
+    BOOLEAN Verbose
 )
 {
     UINT32 V;
     UINTN  Timeout;
     BOOLEAN ClkWasOn;
 
-    MmioOr32  (SD_BASE + SD_IOSPARE, (1U << 19));                      // 1 cycle delayed cmd_oen
-    MmioAnd32 (SD_BASE + SD_VENIOTRIMCTL, ~(1U << 2));                  // band gap VREG supplies the DLL
-    MmioAnd32 (SD_BASE + 0x1C0, ~(1U << 17)); // Use the software-selected tap.
-    V = MmioRead32 (SD_BASE + SD_VENCLKCTL);
-    // T210B01 SDMMC1 at 3.3 V (Hekate sdmmc_init / _sdmmc_config_tap_val).
-    MmioWrite32 (SD_BASE + SD_VENCLKCTL, (V & 0xE000FFFB) | (14U << 24) | (11U << 16));
-    MmioAnd32 (SD_BASE + SD_SDMEMCMPPADCTL, ~0xFU);  // VREF_SEL = 0
-    MmioAnd32 (SD_BASE + SD_AUTOCALCFG, 0xFFFF8080); // PU/PD offsets zero at 3.3 V
-
-    // Pad auto calibration.
     ClkWasOn = (MmioRead16 (SD_BASE + 0x2C) & (1U << 2)) != 0;
     if (ClkWasOn) MmioAnd16 (SD_BASE + 0x2C, (UINT16) ~(1U << 2));
     if (!(MmioRead32 (SD_BASE + SD_SDMEMCMPPADCTL) & (1U << 31))) {
@@ -312,14 +371,39 @@ SdVendorInit (
         // Calibration failed: load the suggested standard 3.3 V 50 ohm values.
         MmioAnd32 (SD_BASE + SD_AUTOCALCFG, ~(1U << 29));
         V = MmioRead32 (APB_MISC_SDMMC1_PADCTRL) & 0xF8080FFF;
-        MmioWrite32 (APB_MISC_SDMMC1_PADCTRL, V | (0x808U << 12));
+        MmioWrite32 (APB_MISC_SDMMC1_PADCTRL, V | (mSoc.FallbackPad << 12));
         SdLog (L"[SDDIAG] autocal TIMEOUT (fallback pad cfg)\r\n");
     }
-    SdLog (L"[SDDIAG] autocal sts=%08x cfg=%08x padctl=%08x\r\n",
-           MmioRead32 (SD_BASE + SD_AUTOCALSTS), MmioRead32 (SD_BASE + SD_AUTOCALCFG),
-           MmioRead32 (APB_MISC_SDMMC1_PADCTRL));
+    if (Verbose) {
+        SdLog (L"[SDDIAG] autocal sts=%08x cfg=%08x padctl=%08x\r\n",
+               MmioRead32 (SD_BASE + SD_AUTOCALSTS), MmioRead32 (SD_BASE + SD_AUTOCALCFG),
+               MmioRead32 (APB_MISC_SDMMC1_PADCTRL));
+    }
     MmioAnd32 (SD_BASE + SD_SDMEMCMPPADCTL, ~(1U << 31));
     if (ClkWasOn) MmioOr16 (SD_BASE + 0x2C, (UINT16) (1U << 2));
+}
+
+// Vendor/pad setup that has to follow a controller "reset all" (hekate sdmmc_init()).
+STATIC
+VOID
+SdVendorInit (
+    VOID
+)
+{
+    UINT32 V;
+
+    MmioOr32  (SD_BASE + SD_IOSPARE, (1U << 19));                      // 1 cycle delayed cmd_oen
+    MmioAnd32 (SD_BASE + SD_VENIOTRIMCTL, ~(1U << 2));                  // band gap VREG supplies the DLL
+    MmioAnd32 (SD_BASE + 0x1C0, ~(1U << 17)); // Use the software-selected tap.
+    V = MmioRead32 (SD_BASE + SD_VENCLKCTL);
+    // SDMMC1 at 3.3 V (hekate sdmmc_init / _sdmmc_config_tap_val); trim/tap/VREF depend on the SoC.
+    MmioWrite32 (SD_BASE + SD_VENCLKCTL, (V & 0xE000FFFB) | ((UINT32) mSoc.Trim << 24) | ((UINT32) mSoc.Tap << 16));
+    MmioAnd32 (SD_BASE + SD_SDMEMCMPPADCTL, ~0xFU);
+    MmioOr32  (SD_BASE + SD_SDMEMCMPPADCTL, mSoc.VrefSel);
+    MmioAnd32 (SD_BASE + SD_AUTOCALCFG, 0xFFFF8080); // PU/PD offsets (_sdmmc_autocal_config_offset)
+    MmioOr32  (SD_BASE + SD_AUTOCALCFG, mSoc.AutocalOff);
+
+    SdPadAutoCal (TRUE);
 }
 
 void tegra_mmc_set_power(
@@ -805,6 +889,9 @@ void tegra_mmc_change_clock(struct tegra_mmc_priv *priv, uint clock)
 		udelay(1000);
 	}
 
+	/* T210 (Erista): recalibrate the pads whenever the card clock is enabled (hekate periodic_calibration). */
+	if (mSoc.PeriodicCal) SdPadAutoCal (FALSE);
+
 	clk |= TEGRA_MMC_CLKCON_SD_CLOCK_ENABLE;
 	writew(clk, &priv->reg->clkcon);
 
@@ -979,6 +1066,11 @@ SdControllerProbe
     // bus-width = <4>;
     mConfig.host_caps |= MMC_MODE_4BIT;
     // Use default-speed SD signalling for the first Lite mount.
+#ifdef SWITCH_SD_FAST
+    if (mSdHsAllowed) {
+        mConfig.host_caps |= MMC_MODE_HS | MMC_MODE_HS_52MHz;
+    }
+#endif
 
     /*
 	 * min freq is for card identification, and is the highest
@@ -987,7 +1079,11 @@ SdControllerProbe
 	 *  (actually 52MHz)
 	 */
 	mConfig.f_min = 375000;
+#ifdef SWITCH_SD_FAST
+	mConfig.f_max = mSdHsAllowed ? 50000000 : 25000000;
+#else
 	mConfig.f_max = 25000000;
+#endif
 
 	mConfig.b_max = CONFIG_SYS_MMC_MAX_BLK_COUNT;
 
@@ -1041,9 +1137,13 @@ SdMmcDxeInitialize
     UINTN Attempt;
     int ret;
 
-    // The Lite card calibration below is specific to Tegra210B01.
-    if ((MmioRead32 (SD_APB_MISC_BASE + 0x804) & 0xFFF0) != 0x2120) {
-        return EFI_UNSUPPORTED;
+    // Tegra210 (Erista) and Tegra210B01 (Lite / OLED / v2) need different pad, tap and trim settings.
+    {
+        UINT32 HidRev = MmioRead32 (SD_APB_MISC_BASE + 0x804);
+        if (!SdSocConfigFromHidRev (HidRev, &mSoc)) {
+            return EFI_UNSUPPORTED;     // not a Tegra210 family SoC
+        }
+        SdLog (L"[SDDIAG] HIDREV=%08x -> %d (0 = T210/Erista, 1 = T210B01)\r\n", HidRev, (INT32) mSoc.IsB01);
     }
 
     // Print the collected [SDDIAG] lines just before the boot manager runs.
@@ -1084,7 +1184,11 @@ SdMmcDxeInitialize
     if (EFI_ERROR(Status)) { SdLog (L"[SDDIAG] no pmic protocol %r\r\n", Status); goto exit; }
 
     // The card is power-cycled between attempts; a timing-sensitive first try is the usual failure.
+#ifdef SWITCH_SD_FAST
+    for (Attempt = 1; Attempt <= 4; Attempt++)          // one extra: the first try may be the high-speed one
+#else
     for (Attempt = 1; Attempt <= 3; Attempt++)
+#endif
     {
         SdLog (L"[SDDIAG] attempt %d\r\n", Attempt);
 
@@ -1109,12 +1213,27 @@ SdMmcDxeInitialize
             Status = EFI_DEVICE_ERROR;
             goto retry;
         }
+#ifdef SWITCH_SD_FAST
+        if (mSdHsAllowed && mMmcInstance.clock > 26000000) {
+            SdLog (L"[SDDIAG] high speed: clk=%d, verifying\r\n", (INT32) mMmcInstance.clock);
+            if (!SdHighSpeedVerify ()) {
+                Status = EFI_DEVICE_ERROR;
+                goto retry;
+            }
+        }
+#endif
         Status = EFI_SUCCESS;
         mSdFast = TRUE;
         break;
 
 retry:
         if (Status == EFI_NOT_FOUND) break;     // no card: nothing to retry
+#ifdef SWITCH_SD_FAST
+        if (mSdHsAllowed) {
+            mSdHsAllowed = FALSE;               // HS attempt failed (init or verify): default speed from now on
+            SdLog (L"[SDDIAG] falling back to default speed (25 MHz)\r\n");
+        }
+#endif
         SdPowerOff();
         udelay (100000);
     }
@@ -1123,6 +1242,13 @@ retry:
 	if (mMmcInstance.has_init == 1)
 	{
         SdLog (L"[SDDIAG] card OK: lba=%ld blksz=%d\r\n", (INT64) mBlkDesc.lba, (INT32) mBlkDesc.blksz);
+
+        // Checked before the self test: it computes lba - 1 (unsigned underflow for an empty card).
+        if (mBlkDesc.lba == 0 || mBlkDesc.blksz == 0) {
+            SdLog (L"[SDDIAG] card reports zero capacity/block size\r\n");
+            Status = EFI_DEVICE_ERROR;
+            goto exit;
+        }
 
 		//
 		// Self test: look for a (protective) MBR / boot sector signature in the first blocks.
@@ -1133,7 +1259,7 @@ retry:
 		for (UINTN i = 0; i <= MIN(mBlkDesc.lba - 1, 50); i++)
 		{
 			int blk = mmc_bread(i, 1, &BlkDump);
-			if (blk)
+			if (blk == 1)
 			{
 				if (BlkDump[510] == 0x55 && BlkDump[511] == 0xAA)
 				{
@@ -1184,9 +1310,17 @@ retry:
 		);
         SdLog (L"[SDDIAG] BlockIo install: %r (fast=%d clk=%d bw=%d)\r\n", Status, (INT32) mSdFast,
                (INT32) mMmcInstance.clock, (INT32) mMmcInstance.bus_width);
+        if (EFI_ERROR (Status)) {
+            FreePool (Instance);                  // nothing references it: the install failed
+        }
 	}
 
 exit:
+    if (EFI_ERROR (Status) && mDmaBuf != NULL) {
+        // No BlockIo was published, so nobody will ever use the bounce buffer: give the 512 KiB back.
+        gBS->FreePages ((EFI_PHYSICAL_ADDRESS) (UINTN) mDmaBuf, SD_DMA_BUF_PAGES);
+        mDmaBuf = NULL;
+    }
     SdLog (L"[SDDIAG] SdMmcDxe result: %r\r\n", Status);
     SdDiagPublish ();
     return Status;

@@ -37,6 +37,19 @@ static void _i2c_wait(vu32 *base)
 	}
 }
 
+// The legacy (non-packet) path used to spin on BUSY with no limit: a transfer that never finishes (rail off, bus held low,
+// another driver reprogramming the same controller) froze the whole machine at TPL_CALLBACK. Give up after 50 ms.
+static int _i2c_wait_idle(vu32 *base)
+{
+	u32 start = get_tmr_us();
+	while (base[7] & 0x100)
+	{
+		if (get_tmr_us() - start > 50000)
+			return 0;
+	}
+	return 1;
+}
+
 static int _i2c_send_pkt(u32 idx, u32 x, u8 *buf, u32 size)
 {
 	if (size > 4)
@@ -52,8 +65,8 @@ static int _i2c_send_pkt(u32 idx, u32 x, u8 *buf, u32 size)
 	_i2c_wait(base); //Kick transaction.
 
 	base[0] = (base[0] & 0xFFFFFDFF) | 0x200;
-	while (base[7] & 0x100)
-		;
+	if (!_i2c_wait_idle(base))
+		return 0;
 
 	if (base[7] << 28)
 		return 0;
@@ -72,8 +85,8 @@ static int _i2c_recv_pkt(u32 idx, u8 *buf, u32 size, u32 x)
 	_i2c_wait(base); //Kick transaction.
 
 	base[0] = (base[0] & 0xFFFFFDFF) | 0x200;
-	while (base[7] & 0x100)
-		;
+	if (!_i2c_wait_idle(base))
+		return 0;
 
 	if (base[7] << 28)
 		return 0;
@@ -131,7 +144,7 @@ UINT32 i2c_send_byte(UINT32 idx, UINT32 x, UINT32 y, UINT8 b)
 
 UINT8 i2c_recv_byte(UINT32 idx, UINT32 x, UINT32 y)
 {
-	u8 tmp;
+	u8 tmp = 0;   // a failed transfer used to return uninitialised stack
 	i2c_recv_buf_small(&tmp, 1, idx, x, y);
 	return tmp;
 }

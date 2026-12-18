@@ -211,7 +211,9 @@ HwReadEpoch (
 	if (!(Ctl & RTC_BIN_FORMAT)) {
 		Sec = BcdToBin (Sec); Min = BcdToBin (Min); Day = BcdToBin (Day);
 		Month = BcdToBin (Month); Year = BcdToBin (Year);
-		Hour = (UINT8) ((Hour & RTC_HOUR_PM_MASK) | BcdToBin (Hour & 0x1F));
+		// 24 h BCD uses bits 5:4 for the tens (20..23 -> 0x20..0x23); 12 h BCD only bits 4. Masking with 0x1F
+		// before decoding turned 20:00..23:59 into 00:00..03:59.
+		Hour = (UINT8) ((Hour & RTC_HOUR_PM_MASK) | BcdToBin (Hour & ((Ctl & RTC_24H) ? 0x3F : 0x1F)));
 	}
 
 	if (Ctl & RTC_24H) {

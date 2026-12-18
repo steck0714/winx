@@ -59,6 +59,8 @@
   gPmicProtocolGuid
   gEfiBlockIoProtocolGuid
   gEfiDevicePathProtocolGuid
+  gEfiUsb2HcProtocolGuid
+  gTegraUsbFallbackProtocolGuid
 
 [Depex]
   gTegraUBootClockManagementProtocolGuid AND

@@ -6,11 +6,14 @@
 #include <Library/BaseMemoryLib.h>
 #include <Library/DevicePathLib.h>
 #include <Library/MemoryAllocationLib.h>
+#include <Library/PrintLib.h>
 #include <Library/UefiBootServicesTableLib.h>
 #include <Library/UefiBootManagerLib.h>
 #include <Protocol/SimpleFileSystem.h>
 
 #include "SwitchBootEntries.h"
+
+BOOLEAN  gWinxStorageWaited = FALSE;
 
 #define WINX_ENTRY_MANIFEST       L"\\bootloader\\res\\winx\\entries.ini"
 #define WINX_ENTRY_MAX_COUNT      64
@@ -376,6 +379,201 @@ Done:
   Root->Close (Root);
 }
 
+// ---------------------------------------------------------------------------------------------
+// Automatic OS detection. entries.ini is optional: every readable volume is probed for well-known
+// loaders, so an installed Windows / Linux shows up without hand-written manifests. A loader counts
+// only if it opens as a non-empty regular file (this rejects stale directory entries and 0-byte files).
+// ---------------------------------------------------------------------------------------------
+typedef struct {
+  CONST CHAR16        *Name;
+  WINX_BOOT_CATEGORY  Category;
+  CONST CHAR16        *Path;
+} WINX_AUTO_LOADER;
+
+STATIC CONST WINX_AUTO_LOADER  mAutoLoaders[] = {
+  { L"Windows Boot Manager", WinxBootCategoryWindows, L"\\EFI\\Microsoft\\Boot\\bootmgfw.efi" },
+  { L"Windows (winx)",       WinxBootCategoryWindows, L"\\switchroot\\winx\\windows\\EFI\\BOOTAA64.EFI"                 },
+  { L"Windows (winx, EFI\\BOOT)", WinxBootCategoryWindows, L"\\switchroot\\winx\\windows\\EFI\\BOOT\\BOOTAA64.EFI"           },
+  { L"Windows (winx bootmgr)", WinxBootCategoryWindows, L"\\switchroot\\winx\\windows\\EFI\\Microsoft\\Boot\\bootmgfw.efi" },
+  { L"Windows (removable)",  WinxBootCategoryWindows, L"\\EFI\\BOOT\\bootaa64.efi"             },
+  { L"Ubuntu",               WinxBootCategoryLinux,   L"\\EFI\\ubuntu\\grubaa64.efi"           },
+  { L"Fedora",               WinxBootCategoryLinux,   L"\\EFI\\fedora\\shimaa64.efi"           },
+  { L"GRUB",                 WinxBootCategoryLinux,   L"\\EFI\\grub\\grubaa64.efi"             },
+  { L"L4T Ubuntu (UEFI direct)", WinxBootCategoryLinux, L"\\EFI\\SwitchL4T\\grubaa64.efi"      },
+  { L"L4T ini fix",          WinxBootCategoryLinux,   L"\\switchroot\\winx\\tools\\L4tIniFix.efi" },
+  { L"Linux (L4T)",          WinxBootCategoryLinux,   L"\\EFI\\boot\\grubaa64.efi"             },
+  { L"Android",              WinxBootCategoryAndroid, L"\\EFI\\android\\bootaa64.efi"          },
+};
+
+// Loaders that ARE WinPE, named by their own path. These never depend on what else the volume holds,
+// so an installed Windows next to installer files is no longer mistaken for WinPE (and the other way
+// round). EFI\\SwitchRescue is the frozen Rescue; LiteNV / LiteWR are the Lite WinPE paths.
+STATIC CONST WINX_AUTO_LOADER  mWinPeLoaders[] = {
+  { L"Rescue (WinPE)",       WinxBootCategoryOther,   L"\\EFI\\SwitchRescue\\bootmgfw.efi"        },
+  { L"WinPE (Lite NV)",      WinxBootCategoryOther,   L"\\EFI\\LiteNV\\bootmgfw.efi"              },
+  { L"WinPE (Lite WR)",      WinxBootCategoryOther,   L"\\EFI\\LiteWR\\bootmgfw.efi"              },
+};
+
+STATIC
+BOOLEAN
+LoaderIsRegularFile (
+  IN EFI_FILE_PROTOCOL  *Root,
+  IN CONST CHAR16       *Path
+  )
+{
+  EFI_FILE_PROTOCOL  *File;
+  EFI_FILE_INFO      *Info;
+  UINTN              InfoSize;
+  BOOLEAN            Ok;
+  EFI_STATUS         Status;
+
+  File = NULL;
+  Status = Root->Open (Root, &File, (CHAR16 *)Path, EFI_FILE_MODE_READ, 0);
+  if (EFI_ERROR (Status) || (File == NULL)) {
+    return FALSE;
+  }
+
+  Ok = FALSE;
+  Info = NULL;
+  InfoSize = 0;
+  Status = File->GetInfo (File, &gEfiFileInfoGuid, &InfoSize, NULL);
+  if ((Status == EFI_BUFFER_TOO_SMALL) && (InfoSize != 0)) {
+    Info = AllocatePool (InfoSize);
+    if ((Info != NULL) && !EFI_ERROR (File->GetInfo (File, &gEfiFileInfoGuid, &InfoSize, Info))) {
+      Ok = (BOOLEAN)(((Info->Attribute & EFI_FILE_DIRECTORY) == 0) && (Info->FileSize != 0));
+    }
+  }
+
+  if (Info != NULL) {
+    FreePool (Info);
+  }
+
+  File->Close (File);
+  return Ok;
+}
+
+// True when the path opens at all (the WinPE marker file is intentionally empty).
+STATIC
+BOOLEAN
+PathExists (
+  IN EFI_FILE_PROTOCOL  *Root,
+  IN CONST CHAR16       *Path
+  )
+{
+  EFI_FILE_PROTOCOL  *File;
+
+  File = NULL;
+  if (EFI_ERROR (Root->Open (Root, &File, (CHAR16 *)Path, EFI_FILE_MODE_READ, 0)) || (File == NULL)) {
+    return FALSE;
+  }
+
+  File->Close (File);
+  return TRUE;
+}
+
+STATIC
+BOOLEAN
+HasEntryForPath (
+  IN WINX_CUSTOM_BOOT_ENTRY      *Entries,
+  IN UINTN                       Count,
+  IN EFI_DEVICE_PATH_PROTOCOL    *Path
+  )
+{
+  UINTN  Index;
+  UINTN  Size;
+
+  Size = GetDevicePathSize (Path);
+  for (Index = 0; Index < Count; ++Index) {
+    if ((Entries[Index].Option.FilePath != NULL) &&
+        (GetDevicePathSize (Entries[Index].Option.FilePath) == Size) &&
+        (CompareMem (Entries[Index].Option.FilePath, Path, Size) == 0))
+    {
+      return TRUE;
+    }
+  }
+
+  return FALSE;
+}
+
+STATIC
+VOID
+AutoDetectOnVolume (
+  IN EFI_HANDLE                       Volume,
+  IN EFI_SIMPLE_FILE_SYSTEM_PROTOCOL  *FileSystem,
+  IN OUT WINX_CUSTOM_BOOT_ENTRY       *Entries,
+  IN OUT UINTN                        *EntryCount
+  )
+{
+  EFI_FILE_PROTOCOL         *Root;
+  EFI_DEVICE_PATH_PROTOCOL  *DevicePath;
+  EFI_STATUS                Status;
+  UINTN                     Index;
+  BOOLEAN                   IsPe;
+  CHAR16                    PeName[64];
+  CONST CHAR16              *Name;
+  CONST WINX_AUTO_LOADER    *Loader;
+
+  Root = NULL;
+  Status = FileSystem->OpenVolume (FileSystem, &Root);
+  if (EFI_ERROR (Status) || (Root == NULL)) {
+    return;
+  }
+
+  // WinPE install media (see winpe/installer/): a volume carrying the marker, the installer folder or a
+  // boot.wim is an installer, not an installed OS. It is listed as its own manual entry; nothing is ever
+  // booted or installed automatically.
+  // Only a boot.wim marks a volume as WinPE media. The marker file and the winx-install folder are
+  // installer DATA: they sit on the same card volume as an installed Windows' boot files, and treating
+  // them as proof of WinPE labelled that Windows "WinPE installer" (while the real WinPE paths, which
+  // are listed separately by mWinPeLoaders, were not found at all).
+  IsPe = PathExists (Root, L"\\sources\\boot.wim");
+
+  // The list is mAutoLoaders followed by mWinPeLoaders.
+  for (Index = 0; (Index < ARRAY_SIZE (mAutoLoaders) + ARRAY_SIZE (mWinPeLoaders)) && (*EntryCount < WINX_ENTRY_MAX_COUNT); ++Index) {
+    Loader = (Index < ARRAY_SIZE (mAutoLoaders)) ? &mAutoLoaders[Index] : &mWinPeLoaders[Index - ARRAY_SIZE (mAutoLoaders)];
+    if (!LoaderIsRegularFile (Root, Loader->Path)) {
+      continue;
+    }
+
+    DevicePath = FileDevicePath (Volume, Loader->Path);
+    if (DevicePath == NULL) {
+      continue;
+    }
+
+    if (HasEntryForPath (Entries, *EntryCount, DevicePath)) {
+      FreePool (DevicePath);
+      continue;
+    }
+
+    Name = Loader->Name;
+    if (IsPe && (Loader->Category == WinxBootCategoryWindows)) {
+      UnicodeSPrint (PeName, sizeof (PeName), L"WinPE installer (manual) - %s", Loader->Path);
+      Name = PeName;
+    }
+
+    Status = EfiBootManagerInitializeLoadOption (
+               &Entries[*EntryCount].Option,
+               LoadOptionNumberUnassigned,
+               LoadOptionTypeBoot,
+               LOAD_OPTION_ACTIVE,
+               (CHAR16 *)Name,
+               DevicePath,
+               NULL,
+               0
+               );
+    FreePool (DevicePath);
+    if (EFI_ERROR (Status)) {
+      EfiBootManagerFreeLoadOption (&Entries[*EntryCount].Option);
+      continue;
+    }
+
+    Entries[*EntryCount].Category = Loader->Category;
+    ++*EntryCount;
+  }
+
+  Root->Close (Root);
+}
+
 EFI_STATUS
 WinxBootEntriesLoad (
   OUT WINX_CUSTOM_BOOT_ENTRY  **Entries,
@@ -429,6 +627,16 @@ WinxBootEntriesLoad (
 
     if (LoadedCount >= WINX_ENTRY_MAX_COUNT) {
       break;
+    }
+  }
+
+  // Second pass: auto-detect after the manifest so manifest names win on duplicates.
+  for (Index = 0; (Index < HandleCount) && (LoadedCount < WINX_ENTRY_MAX_COUNT); ++Index) {
+    FileSystem = NULL;
+    if (!EFI_ERROR (gBS->HandleProtocol (Handles[Index], &gEfiSimpleFileSystemProtocolGuid,
+                                         (VOID **)&FileSystem)) && (FileSystem != NULL))
+    {
+      AutoDetectOnVolume (Handles[Index], FileSystem, LoadedEntries, &LoadedCount);
     }
   }
 

@@ -87,12 +87,16 @@ KeyboardReset (
   IN BOOLEAN                        ExtendedVerification
   )
 {
+  EFI_TPL  Tpl;
+
   if (This != &mKeyboard) {
     return EFI_INVALID_PARAMETER;
   }
 
+  Tpl = gBS->RaiseTPL (TPL_CALLBACK);   // the poll timer (TPL_CALLBACK) edits the queue too
   mKeyHead  = 0;
   mKeyCount = 0;
+  gBS->RestoreTPL (Tpl);
   return EFI_SUCCESS;
 }
 
@@ -104,16 +108,24 @@ KeyboardReadKeyStroke (
   OUT EFI_INPUT_KEY                   *Key
   )
 {
+  EFI_TPL  Tpl;
+
   if ((This != &mKeyboard) || (Key == NULL)) {
     return EFI_INVALID_PARAMETER;
   }
+
+  // The poll timer runs at TPL_CALLBACK and pushes into the same ring; without this a key arriving
+  // between the read and the count update corrupts head/count.
+  Tpl = gBS->RaiseTPL (TPL_CALLBACK);
   if (mKeyCount == 0) {
+    gBS->RestoreTPL (Tpl);
     return EFI_NOT_READY;
   }
 
   *Key = mKeyQueue[mKeyHead];
   mKeyHead = (mKeyHead + 1) % BUTTON_KEY_QUEUE_SIZE;
   --mKeyCount;
+  gBS->RestoreTPL (Tpl);
   return EFI_SUCCESS;
 }
 

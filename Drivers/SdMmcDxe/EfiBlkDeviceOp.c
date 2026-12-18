@@ -98,7 +98,7 @@ STATIC UINT32 MmcReadInternal
     UINT32 BlockSize = Instance->BlockMedia.BlockSize;
     /* Operation block size. Will decrement until reaches 1 */
 #ifdef SWITCH_SD_FAST
-    UINT32 OpBlkSize = 256;     // 128 KiB per request (was 32 KiB): fewer command round trips
+    UINT32 OpBlkSize;           // Set after validating BlockSize; cap each request at 256 KiB.
 #else
     UINT32 OpBlkSize = 64;
 #endif
@@ -109,6 +109,11 @@ STATIC UINT32 MmcReadInternal
     if (!BlockSize || (DataLen && !Buf) || DataAddr % BlockSize ||
         DataLen % BlockSize || DataAddr > MAX_UINT64 - DataLen)
         return 0;
+
+#ifdef SWITCH_SD_FAST
+    OpBlkSize = (256U * 1024U) / BlockSize;
+    if (OpBlkSize == 0) OpBlkSize = 1;
+#endif
 
     /*
     * DMA onto write back memory is unsafe/nonportable,
@@ -131,8 +136,9 @@ read:
     while (DataLen > ReadSize) 
     {
         Ret = mmc_bread((DataAddr / BlockSize), (ReadSize / BlockSize), (VOID *) Sptr);
-        if (Ret == 0)
+        if (Ret != ReadSize / BlockSize)
         {
+            DEBUG((EFI_D_ERROR, "mmc_bread returned %u blocks, expected %u\n", Ret, ReadSize / BlockSize));
             // Attempt to reduce the block size
             if (OpBlkSize > 1)
             {
@@ -155,8 +161,9 @@ read:
     if (DataLen)
     {
         Ret = mmc_bread((DataAddr / BlockSize), (DataLen / BlockSize), (VOID *) Sptr);
-        if (Ret == 0)
+        if (Ret != DataLen / BlockSize)
         {
+            DEBUG((EFI_D_ERROR, "mmc_bread returned %u blocks, expected %u\n", Ret, DataLen / BlockSize));
             // Attempt to reduce the block size
             if (OpBlkSize > 1)
             {

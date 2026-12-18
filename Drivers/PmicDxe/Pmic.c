@@ -33,7 +33,7 @@ QueryPowerButton
     VOID
 )
 {
-    return (max77620_recv_byte(MAX77620_REG_ONOFFSTAT) & 0x4);
+    return (BOOLEAN) ((max77620_recv_byte(MAX77620_REG_ONOFFSTAT) & 0x4) != 0);   // 0x4 stored in a BOOLEAN is not TRUE (== 1)
 }
 
 STATIC

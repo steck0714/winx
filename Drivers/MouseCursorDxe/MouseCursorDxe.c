@@ -68,9 +68,11 @@ typedef EFI_GRAPHICS_OUTPUT_BLT_PIXEL  PIX;
 
 STATIC EFI_GRAPHICS_OUTPUT_PROTOCOL  *mGop;
 STATIC EFI_EVENT                     mTimer;
+STATIC UINT64                        mTimerPeriod;       // period last passed to SetTimer (re-arming every 20 ms tick is wasted work)
 STATIC INT32                         mX, mY;
 STATIC INT32                         mDrawX, mDrawY;
 STATIC BOOLEAN                       mActive;     // saw at least one event
+STATIC BOOLEAN                       mHiddenByTouch;
 STATIC BOOLEAN                       mDrawn;
 STATIC UINT32                        mDrawnW, mDrawnH;
 STATIC PIX                           mSaved[CUR_W * CUR_H];   // screen content before the cursor was drawn
@@ -115,7 +117,7 @@ IsTouchPointerHandle (
     return FALSE;
   }
 
-  for (Node = DevicePath; Node->Type != END_DEVICE_PATH_TYPE; Node = NextDevicePathNode (Node)) {
+  for (Node = DevicePath; !IsDevicePathEnd (Node); Node = NextDevicePathNode (Node)) {
     if ((Node->Type == HARDWARE_DEVICE_PATH) && (Node->SubType == HW_VENDOR_DP)) {
       Vendor = (VENDOR_DEVICE_PATH *)Node;
       if (CompareGuid (&Vendor->Guid, &mTouchDeviceGuid)) {
@@ -150,6 +152,30 @@ GetMouseCursorState (
   State->LeftButton   = mLeft;
   State->RightButton  = mRight;
   return EFI_SUCCESS;
+}
+
+STATIC VOID CursorErase (VOID);
+
+STATIC
+VOID
+EFIAPI
+HideForTouch (
+  IN WINX_MOUSE_CURSOR_PROTOCOL  *This
+  )
+{
+  EFI_TPL  Old;
+
+  Old = gBS->RaiseTPL (TPL_NOTIFY);
+  mHiddenByTouch = TRUE;
+  mActive        = FALSE;
+  mLeft          = FALSE;
+  mRight         = FALSE;
+  mFracX         = 0;
+  mFracY         = 0;
+  if (mGop != NULL && mDrawn) {
+    CursorErase ();
+  }
+  gBS->RestoreTPL (Old);
 }
 
 STATIC
@@ -216,6 +242,10 @@ SamePix (
 }
 
 // Remove the cursor, but keep pixels that somebody else painted since we drew it.
+// Limitation: "painted by somebody else" is detected by comparing the pixel with what we drew. Text or graphics that
+// were drawn in exactly the arrow's colours (pure white / black / red / blue / magenta) while the arrow was on top
+// cannot be told apart from the arrow itself and are put back to the old background. The GOP has no overlay or
+// change notification, so this cannot be fixed here without tinting the arrow (which breaks on lossy framebuffers).
 STATIC
 VOID
 CursorErase (
@@ -342,32 +372,51 @@ PollMouse (
   )
 {
   EFI_HANDLE                   *Handles;
+  EFI_HANDLE                   HandleStack[16];
+  BOOLEAN                      Pooled = FALSE;
   UINTN                        Count, MouseCount, I;
   EFI_SIMPLE_POINTER_PROTOCOL  *Sp;
   EFI_SIMPLE_POINTER_STATE     St;
   MOUSE_REC                    *R;
   BOOLEAN                      Changed;
   EFI_TPL                      Old;
+  EFI_STATUS                   Status;
+  EFI_GRAPHICS_OUTPUT_PROTOCOL *Gop;
+  BOOLEAN                      ModeChanged;
+  BOOLEAN                      AnyLeft, AnyRight;
   INT32                        Dx, Dy, OldX, OldY;
   UINT32                       Speed;
   UINT64                       ResX, ResY;
 
   mTick++;
 
-  if (mGop == NULL) {
-    if (EFI_ERROR (gBS->LocateProtocol (&gEfiGraphicsOutputProtocolGuid, NULL, (VOID **)&mGop)) ||
-        mGop->Mode == NULL || mGop->Mode->Info == NULL) {
-      mGop = NULL;
-      return;
-    }
+  // Look the GOP up every tick: it can be replaced (driver reconnect), and a stale pointer must never be drawn through.
+  ModeChanged = FALSE;
+  Gop         = NULL;
+  if (EFI_ERROR (gBS->LocateProtocol (&gEfiGraphicsOutputProtocolGuid, NULL, (VOID **)&Gop)) ||
+      Gop == NULL || Gop->Mode == NULL || Gop->Mode->Info == NULL) {
+    mGop   = NULL;
+    mDrawn = FALSE;                               // nothing to erase through any more
+    return;
+  }
+
+  if (Gop != mGop) {
+    mGop   = Gop;
+    mDrawn = FALSE;
+    mModeW = 0;                                   // force the mode-change path below
   }
 
   // Video mode changed (or first call): forget what we drew, the framebuffer content is gone anyway.
+  // The arrow is then redrawn in this same tick (ModeChanged feeds Changed below); it used to stay invisible
+  // until the mouse moved again.
   if (mModeW != mGop->Mode->Info->HorizontalResolution || mModeH != mGop->Mode->Info->VerticalResolution) {
-    mModeW = mGop->Mode->Info->HorizontalResolution;
-    mModeH = mGop->Mode->Info->VerticalResolution;
-    mDrawn = FALSE;
-    if (mActive) {
+    mModeW      = mGop->Mode->Info->HorizontalResolution;
+    mModeH      = mGop->Mode->Info->VerticalResolution;
+    mDrawn      = FALSE;
+    mDrawnW     = 0;
+    mDrawnH     = 0;
+    ModeChanged = TRUE;
+    if (mActive || mHiddenByTouch) {
       mX = (INT32)(mModeW / 2);
       mY = (INT32)(mModeH / 2);
     }
@@ -376,8 +425,31 @@ PollMouse (
   Handles = NULL;
   Count   = 0;
   MouseCount = 0;
-  if (EFI_ERROR (gBS->LocateHandleBuffer (ByProtocol, &gEfiSimplePointerProtocolGuid, NULL, &Count, &Handles))) {
-    Count = 0;
+  // Common case: a handful of pointer handles. Ask for them into a stack array (no pool allocation per tick) and
+  // fall back to LocateHandleBuffer only when the array is too small.
+  {
+    UINTN  Size = sizeof (HandleStack);
+
+    Status = gBS->LocateHandle (ByProtocol, &gEfiSimplePointerProtocolGuid, NULL, &Size, HandleStack);
+    if (!EFI_ERROR (Status)) {
+      Handles = HandleStack;
+      Count   = Size / sizeof (EFI_HANDLE);
+    } else if (Status == EFI_BUFFER_TOO_SMALL) {
+      Status = gBS->LocateHandleBuffer (ByProtocol, &gEfiSimplePointerProtocolGuid, NULL, &Count, &Handles);
+      Pooled = !EFI_ERROR (Status);
+    }
+  }
+
+  if (EFI_ERROR (Status)) {
+    if (Status != EFI_NOT_FOUND) {
+      // Transient failure (e.g. out of resources). Do NOT run the "device gone" pass below: it would drop every
+      // record while the devices are still hooked, and a hooked GetState() without a record can never be
+      // recovered (Orig is lost), which kills the mouse for good.
+      return;
+    }
+
+    Handles = NULL;
+    Count   = 0;
   }
 
   // Hook new instances, forget the ones that went away.
@@ -390,6 +462,15 @@ PollMouse (
     // already consumes its AbsolutePointer protocol directly; drawing a second cursor for
     // the same touch would generate duplicate click events.
     if (IsTouchPointerHandle (Handles[I])) {
+      continue;
+    }
+
+    // ConSplitterDxe publishes its own aggregated SimplePointer on the ConIn virtual handle (no device
+    // path, so the check above cannot match it). Its GetState() merges every pointer below it, the touch
+    // panel's relative view included. Hooking it would feed finger movement and the touch "button" back in
+    // as mouse input and bring the arrow back right after HideForTouch(). Real mice are hooked on their own
+    // handles, and consumers that read through the splitter still reach those wrapped GetState() calls.
+    if (Handles[I] == gST->ConsoleInHandle) {
       continue;
     }
     if (EFI_ERROR (gBS->HandleProtocol (Handles[I], &gEfiSimplePointerProtocolGuid, (VOID **)&Sp))) {
@@ -418,12 +499,17 @@ PollMouse (
     R->Seen = TRUE;
   }
 
-  if (Handles != NULL) {
+  if (Pooled && Handles != NULL) {
     FreePool (Handles);
   }
 
   if (mTimer != NULL) {
-    gBS->SetTimer (mTimer, TimerPeriodic, MouseCount == 0 ? IDLE_POLL_100NS : POLL_100NS);
+    UINT64  Period = (MouseCount == 0) ? IDLE_POLL_100NS : POLL_100NS;
+
+    if (Period != mTimerPeriod) {
+      mTimerPeriod = Period;
+      gBS->SetTimer (mTimer, TimerPeriodic, Period);
+    }
   }
 
   for (I = 0; I < MAX_MICE; I++) {
@@ -432,7 +518,7 @@ PollMouse (
     }
   }
 
-  Changed = FALSE;
+  Changed = ModeChanged;
   for (I = 0; I < MAX_MICE; I++) {
     R = &mRec[I];
     if (R->Sp == NULL) {
@@ -474,9 +560,14 @@ PollMouse (
         continue;
       }
 
-      // First event: start in the middle of the screen.
-      mX = (INT32)(mModeW / 2);
-      mY = (INT32)(mModeH / 2);
+      // First event: start in the middle of the screen, unless the arrow was only hidden by a touch: then it
+      // comes back where it was (HideForTouch() set mHiddenByTouch, a real mouse event ends it).
+      if (!mHiddenByTouch) {
+        mX = (INT32)(mModeW / 2);
+        mY = (INT32)(mModeH / 2);
+      }
+
+      mHiddenByTouch = FALSE;
     }
 
     OldX = mX;
@@ -503,15 +594,30 @@ PollMouse (
       mY = (INT32)mModeH - 1;
     }
 
-    if (mX != OldX || mY != OldY || St.LeftButton != mLeft || St.RightButton != mRight) {
+    if (mX != OldX || mY != OldY) {
       Changed = TRUE;
     }
-    mLeft  = St.LeftButton;
-    mRight = St.RightButton;
   }
 
   if (!mActive) {
     return;
+  }
+
+  // Button state is a level, merged over all mice (any button down counts). It used to be copied from whichever
+  // device was processed last, so an idle second mouse released a button held on the first one.
+  AnyLeft  = FALSE;
+  AnyRight = FALSE;
+  for (I = 0; I < MAX_MICE; I++) {
+    if (mRec[I].Sp != NULL) {
+      AnyLeft  = (BOOLEAN)(AnyLeft || mRec[I].Left);
+      AnyRight = (BOOLEAN)(AnyRight || mRec[I].Right);
+    }
+  }
+
+  if (AnyLeft != mLeft || AnyRight != mRight) {
+    mLeft   = AnyLeft;
+    mRight  = AnyRight;
+    Changed = TRUE;
   }
 
   if (Changed) {
@@ -542,6 +648,7 @@ MouseCursorEntry (
   EFI_STATUS  Status;
 
   mCursorProtocol.GetState = GetMouseCursorState;
+  mCursorProtocol.HideForTouch = HideForTouch;
   Status = gBS->CreateEvent (0, TPL_APPLICATION, NULL, NULL, &mCursorChangeEvent);
   if (EFI_ERROR (Status)) {
     return Status;
@@ -566,6 +673,7 @@ MouseCursorEntry (
     return Status;
   }
 
+  mTimerPeriod = IDLE_POLL_100NS;
   Status = gBS->SetTimer (mTimer, TimerPeriodic, IDLE_POLL_100NS);
   if (EFI_ERROR (Status)) {
     gBS->CloseEvent (mTimer);

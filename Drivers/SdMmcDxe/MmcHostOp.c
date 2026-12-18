@@ -855,6 +855,57 @@ static int mmc_read_blocks_once(
 static int mBlkLenSet;
 static unsigned int mReadErrCount;
 static int mSlowed;
+static UINT32 mSlowSuccessesSinceProbe;
+
+// After falling back to 25 MHz, verify the same successful read once at the negotiated high speed.
+// Keep the known-good slow data unless the high-speed retry returns identical bytes.
+static int mmc_probe_restore_high_speed(
+	struct mmc *mmc, void *dst, lbaint_t start, lbaint_t blkcnt
+)
+{
+	struct mmc_cmd cmd;
+	UINTN Bytes;
+	void *Probe;
+	int Ret;
+
+	if (mmc->cfg->f_max <= 26000000 || mmc->tran_speed <= 26000000)
+		return 1;
+	if (mmc->read_bl_len == 0 || blkcnt > MAX_UINTN / mmc->read_bl_len)
+		return 1; // Keep the successful slow read if a safe probe size cannot be represented.
+
+	Bytes = (UINTN) blkcnt * mmc->read_bl_len;
+	Probe = AllocatePool (Bytes);
+	if (Probe == NULL)
+		return 1; // Probe is optional; the slow read already succeeded.
+
+	WriteBackInvalidateDataCacheRange (Probe, Bytes);
+	mmc_set_clock (mmc, mmc->tran_speed);
+	Ret = mmc_read_blocks_once (mmc, Probe, start, blkcnt);
+	if (Ret == (int) blkcnt) {
+		InvalidateDataCacheRange (Probe, Bytes);
+		if (CompareMem (dst, Probe, Bytes) == 0) {
+			mSlowed = 0;
+			SdLog (L"[SDDIAG] high-speed read re-verified; restored %u Hz\r\n", mmc->clock);
+			FreePool (Probe);
+			return 1;
+		}
+		SdLog (L"[SDDIAG] high-speed data mismatch; keeping 25 MHz\r\n");
+	} else {
+		SdLog (L"[SDDIAG] high-speed retry failed; keeping 25 MHz\r\n");
+		tegra_mmc_recover_lines ();
+		cmd.cmdidx = MMC_CMD_STOP_TRANSMISSION;
+		cmd.cmdarg = 0;
+		cmd.resp_type = MMC_RSP_R1b;
+		(void) tegra_mmc_send_cmd (&mPriv, &cmd, NULL);
+		tegra_mmc_recover_lines ();
+		(void) mmc_send_status (mmc, 200);
+	}
+
+	mmc_set_clock (mmc, 25000000);
+	Ret = mmc_read_blocks_once (mmc, dst, start, blkcnt);
+	FreePool (Probe);
+	return Ret == (int) blkcnt;
+}
 
 static int mmc_read_blocks(
 	struct mmc *mmc, void *dst,
@@ -868,7 +919,23 @@ static int mmc_read_blocks(
 	for (Try = 0; Try < 5; Try++)
 	{
 		Ret = mmc_read_blocks_once(mmc, dst, start, blkcnt);
-		if (Ret == (int) blkcnt) return Ret;
+		if (Ret == (int) blkcnt) {
+#ifdef SWITCH_SD_FAST
+			if (mSlowed) {
+				if (Try >= 2 || ++mSlowSuccessesSinceProbe >= 64) {
+					mSlowSuccessesSinceProbe = 0;
+					if (!mmc_probe_restore_high_speed (mmc, dst, start, blkcnt)) {
+						Ret = 0; // Slow re-read failed after the optional high-speed probe; continue recovery.
+					} else {
+						return Ret;
+					}
+				} else {
+					return Ret;
+				}
+			} else
+#endif
+			return Ret;
+		}
 
 		mReadErrCount++;
 		if (mReadErrCount <= 6)
@@ -910,7 +977,10 @@ ulong mmc_bread(UINT64 start, UINT64 blkcnt, void *dst)
 		return 0;
 
 	err = mmc_select_hwpart(block_dev->hwpart);
-	if (err) goto exit;
+	if (err) {
+		SdLog (L"[SDDIAG] mmc_select_hwpart failed: %d\r\n", err);
+		goto exit;
+	}
 
 	// CMD16 only when the block length actually changes (it used to be sent on every request).
 	if (mBlkLenSet != (int) mmc->read_bl_len)
@@ -939,7 +1009,7 @@ ulong mmc_bread(UINT64 start, UINT64 blkcnt, void *dst)
 
 	return blkcnt;
 exit:
-	return err;
+	return 0; // Block-I/O contract: return the full block count or zero, never an errno as a short-read count.
 }
 
 // ---- Write path (CMD24/CMD25). UNTESTED on hardware. ----

@@ -974,9 +974,28 @@ SwitchBootMenuRun (
 
   // The optional manifest is bounded and read once on menu entry. Missing or malformed
   // filesystems simply leave the firmware-registered entries available.
-  if (EFI_ERROR (WinxBootEntriesLoad (&CustomEntries, &CustomEntryCount))) {
-    CustomEntries = NULL;
-    CustomEntryCount = 0;
+  // The SD controller and the filesystem drivers can still be initialising when the menu opens
+  // (slower mixed builds): the entries would then be empty until the next reboot, because this scan
+  // runs only once. Retry for a bounded time, reconnecting drivers in between; stop at the first hit.
+  {
+    UINTN  Attempt;
+
+    for (Attempt = 0; ; ++Attempt) {
+      if (!EFI_ERROR (WinxBootEntriesLoad (&CustomEntries, &CustomEntryCount))) {
+        break;
+      }
+
+      CustomEntries = NULL;
+      CustomEntryCount = 0;
+      if (Attempt >= (gWinxStorageWaited ? 1U : 20U)) {     // the BDS already waited for storage: one more look only
+        break;                                  // about 10 s, then continue with firmware entries only
+      }
+
+      gBS->Stall (500000);
+      if ((Attempt % 4) == 3) {
+        EfiBootManagerConnectAll ();
+      }
+    }
   }
 
   Category = WinxBootCategoryAll;

@@ -354,7 +354,7 @@
   ArmDisassemblerLib|ArmPkg/Library/ArmDisassemblerLib/ArmDisassemblerLib.inf
   ArmGenericTimerCounterLib|ArmPkg/Library/ArmGenericTimerPhyCounterLib/ArmGenericTimerPhyCounterLib.inf
   TimeBaseLib|EmbeddedPkg/Library/TimeBaseLib/TimeBaseLib.inf
-  TimerLib|ArmPkg/Library/ArmArchTimerLib/ArmArchTimerLib.inf
+  TimerLib|NintendoSwitchPkg/Library/SwitchArchTimerLib/SwitchArchTimerLib.inf
   ArmSmcLib|ArmPkg/Library/ArmSmcLib/ArmSmcLib.inf
   ArmHvcLib|ArmPkg/Library/ArmHvcLib/ArmHvcLib.inf
   ArmGicLib|ArmPkg/Drivers/ArmGic/ArmGicLib.inf
@@ -775,10 +775,25 @@
       GCC:*_*_AARCH64_CC_FLAGS = -mstrict-align
   }
 !ifdef SWITCH_WOA
-  # hayato41200/Windows-for-Switch: board bring-up (XUSB, USB-C PD, charging, CPU clock, fan,
-  # backlight, touch power) + the stock xHCI driver (needs patches/edk2/0001-...).
-  NintendoSwitchPkg/Drivers/UsbPowerAuditDxe/UsbPowerAudit.inf
-  MdeModulePkg/Bus/Pci/XhciDxe/XhciDxe.inf {
+  # Board bring-up plus TianoCore xHCI first; USB1 EHCI is activated only on xHCI failure.
+  NintendoSwitchPkg/Drivers/UsbPowerAuditDxe/UsbPowerAudit.inf {
+!ifdef SWITCH_FAST_INIT
+    <BuildOptions>
+      # build.sh --fast-init: start the board bring-up 0.5 s after load instead of 10 s (UsbPowerAudit.c)
+      GCC:*_*_AARCH64_CC_FLAGS = -DSWITCH_FAST_INIT=1
+!endif
+  }
+  NintendoSwitchPkg/Drivers/XhciDxeTegra/XhciDxeTegra.inf {
+    <LibraryClasses>
+      BaseMemoryLib|MdePkg/Library/BaseMemoryLib/BaseMemoryLib.inf
+    <BuildOptions>
+      GCC:*_*_AARCH64_CC_FLAGS = -mstrict-align
+  }
+  NintendoSwitchPkg/Drivers/EhciPciEmulationDxe/PciEmulation.inf {
+    <BuildOptions>
+      GCC:*_*_AARCH64_CC_FLAGS = -DSWITCH_WOA=1
+  }
+  NintendoSwitchPkg/Drivers/EhciDxeTegra/EhciDxeTegra.inf {
     <LibraryClasses>
       BaseMemoryLib|MdePkg/Library/BaseMemoryLib/BaseMemoryLib.inf
     <BuildOptions>

@@ -38,6 +38,7 @@
 #include "../../Drivers/SidebandButtonDxe/SwitchSidebandButtons.h"
 #include "PlatformBm.h"
 #include "SwitchBootMenu.h"
+#include "SwitchBootEntries.h"
 #include "SwitchVisuals.h"
 
 #ifdef SWITCH_GRUB_MENU
@@ -618,6 +619,53 @@ PlatformBootManagerAfterConsole (
   // Connect the rest of the devices.
   //
   EfiBootManagerConnectAll ();
+
+  //
+  // Board bring-up (UsbPowerAuditDxe: USB-C/charger, XUSB, clocks, fan, backlight, touch power) runs from a
+  // timer some seconds after load and used to fire in the middle of an already started OS loader, which then
+  // froze on its boot screen. When that driver is present, wait here (bounded, 60 s) for its DONE marker.
+  {
+    STATIC EFI_GUID  Started = { 0x1ccc74be, 0x5fea, 0x48bf, { 0x86, 0xfb, 0x5e, 0xe0, 0x16, 0xb5, 0x1f, 0xa2 } };
+    STATIC EFI_GUID  Done    = { 0xa68b7eaf, 0x4665, 0x45b4, { 0xbb, 0x11, 0x18, 0x1c, 0xf6, 0xc7, 0xea, 0x83 } };
+    VOID             *Marker;
+    UINTN            Tick;
+
+    if (!EFI_ERROR (gBS->LocateProtocol (&Started, NULL, &Marker))) {
+      for (Tick = 0; Tick < 600; ++Tick) {
+        if (!EFI_ERROR (gBS->LocateProtocol (&Done, NULL, &Marker))) {
+          break;
+        }
+
+        gBS->Stall (100000);
+      }
+    }
+  }
+
+  //
+  // Finish storage initialisation HERE, before the menu or any boot option can run. The SD controller
+  // and filesystem drivers may still be coming up after ConnectAll; booting or opening the menu in that
+  // window shows an empty list or freezes the boot screen. Wait (bounded, about 10 s) until the boot
+  // entry scan finds something, reconnecting drivers every 2 s. Nothing is waited for when it already does.
+  {
+    UINTN                   Attempt;
+    WINX_CUSTOM_BOOT_ENTRY  *ReadyEntries;
+    UINTN                   ReadyCount;
+
+    for (Attempt = 0; Attempt < 20; ++Attempt) {
+      ReadyEntries = NULL;
+      ReadyCount = 0;
+      if (!EFI_ERROR (WinxBootEntriesLoad (&ReadyEntries, &ReadyCount))) {
+        WinxBootEntriesFree (ReadyEntries, ReadyCount);
+        break;
+      }
+
+      gBS->Stall (500000);
+      if ((Attempt % 4) == 3) {
+        EfiBootManagerConnectAll ();
+      }
+    }
+  }
+  gWinxStorageWaited = TRUE;
 
   Status = gBS->LocateProtocol (&gEsrtManagementProtocolGuid, NULL,
                   (VOID **)&EsrtManagement);

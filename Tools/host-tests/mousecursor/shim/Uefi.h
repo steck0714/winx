@@ -17,10 +17,17 @@ typedef UINTN EFI_STATUS; typedef void *EFI_HANDLE; typedef void *EFI_EVENT; typ
 #define EFIAPI
 #define EFI_SUCCESS 0
 #define EFI_NOT_READY 6
+#define EFI_BUFFER_TOO_SMALL 5
+#define EFI_NOT_FOUND 14
+#define MAX_INT32 INT32_MAX
+#define MIN_INT32 INT32_MIN
+#define MAX_UINT32 UINT32_MAX
+#define TPL_APPLICATION 4
+typedef enum { EFI_NATIVE_INTERFACE } EFI_INTERFACE_TYPE;
 #define EFI_INVALID_PARAMETER 2
 #define EFI_ERROR(s) ((s) != 0)
 typedef struct { UINT32 d1; UINT16 d2, d3; UINT8 d4[8]; } EFI_GUID;
-typedef struct { void *x; } EFI_SYSTEM_TABLE;
+typedef struct { EFI_HANDLE ConsoleInHandle; } EFI_SYSTEM_TABLE;
 extern EFI_GUID gEfiSimplePointerProtocolGuid, gEfiGraphicsOutputProtocolGuid;
 #define EVT_TIMER 1
 #define EVT_NOTIFY_SIGNAL 2

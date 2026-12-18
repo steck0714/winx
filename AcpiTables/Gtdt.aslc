@@ -21,7 +21,11 @@
 #include "Platform.h"
 
 #define SYSTEM_TIMER_BASE_ADDRESS 0xFFFFFFFFFFFFFFFF
-#define GTDT_GTIMER_FLAGS EFI_ACPI_6_2_GTDT_TIMER_FLAG_TIMER_INTERRUPT_POLARITY
+// Always-on Capability (bit 2): the per-core architected timers keep running and can wake the
+// cores in the idle states Windows uses. Without it Windows finds no timer it may rely on while
+// idle and can sleep until another interrupt arrives (hayato41200/Windows-for-Switch R448H:
+// a 10 s wait with the screen off took 332.7 s without it, 10.0-13.1 s with it).
+#define GTDT_GTIMER_FLAGS (EFI_ACPI_6_2_GTDT_TIMER_FLAG_TIMER_INTERRUPT_POLARITY | EFI_ACPI_6_2_GTDT_TIMER_FLAG_ALWAYS_ON_CAPABILITY)
 
 #pragma pack(1)
 

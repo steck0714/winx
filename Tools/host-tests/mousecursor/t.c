@@ -5,7 +5,9 @@
 #include "Uefi.h"
 #include "Protocol/GraphicsOutput.h"
 #include "Protocol/SimplePointer.h"
-EFI_GUID gEfiSimplePointerProtocolGuid, gEfiGraphicsOutputProtocolGuid;
+EFI_GUID gEfiSimplePointerProtocolGuid, gEfiGraphicsOutputProtocolGuid, gEfiDevicePathProtocolGuid, gWinXMouseCursorProtocolGuid;
+static EFI_SYSTEM_TABLE STv = { (EFI_HANDLE)99 };
+#define gST (&STv)
 typedef struct { void *x; } BS;
 static EFI_GRAPHICS_OUTPUT_BLT_PIXEL FB[64*48];
 static EFI_GOP_INFO Info = {64, 48};
@@ -25,11 +27,15 @@ static EFI_SIMPLE_POINTER_STATE Next; static int Have;
 static EFI_STATUS SGet(EFI_SIMPLE_POINTER_PROTOCOL*T, EFI_SIMPLE_POINTER_STATE*S){ if(!Have) return EFI_NOT_READY; *S=Next; Have=0; return 0; }
 static EFI_SIMPLE_POINTER_PROTOCOL Sp = {0,SGet,0,&SMode};
 static struct { EFI_STATUS (*LocateProtocol)(EFI_GUID*,void*,void**); EFI_STATUS (*LocateHandleBuffer)(int,EFI_GUID*,void*,UINTN*,EFI_HANDLE**);
-  EFI_STATUS (*HandleProtocol)(EFI_HANDLE,EFI_GUID*,void**); EFI_TPL (*RaiseTPL)(EFI_TPL); void (*RestoreTPL)(EFI_TPL); EFI_STATUS (*CreateEvent)(UINT32,UINTN,void*,void*,EFI_EVENT*); EFI_STATUS (*SetTimer)(EFI_EVENT,int,UINT64);} BSv;
+  EFI_STATUS (*HandleProtocol)(EFI_HANDLE,EFI_GUID*,void**); EFI_TPL (*RaiseTPL)(EFI_TPL); void (*RestoreTPL)(EFI_TPL); EFI_STATUS (*CreateEvent)(UINT32,UINTN,void*,void*,EFI_EVENT*); EFI_STATUS (*SetTimer)(EFI_EVENT,int,UINT64);
+  EFI_STATUS (*LocateHandle)(int,EFI_GUID*,void*,UINTN*,EFI_HANDLE*); EFI_STATUS (*SignalEvent)(EFI_EVENT); EFI_STATUS (*CloseEvent)(EFI_EVENT);
+  EFI_STATUS (*InstallProtocolInterface)(EFI_HANDLE*,EFI_GUID*,EFI_INTERFACE_TYPE,void*); EFI_STATUS (*UninstallProtocolInterface)(EFI_HANDLE,EFI_GUID*,void*);} BSv;
 static EFI_STATUS LP(EFI_GUID*g,void*r,void**i){*i=&Gop;return 0;}
 static int LHB_COUNT=1;
 static EFI_STATUS LHB(int t,EFI_GUID*g,void*r,UINTN*c,EFI_HANDLE**h){if(!LHB_COUNT) return 14; *c=1;*h=malloc(sizeof(void*));(*h)[0]=(EFI_HANDLE)1;return 0;}
-static EFI_STATUS HP(EFI_HANDLE h,EFI_GUID*g,void**i){*i=&Sp;return 0;}
+static EFI_STATUS LH(int t,EFI_GUID*g,void*r,UINTN*s,EFI_HANDLE*h){if(!LHB_COUNT) return EFI_NOT_FOUND; *s=sizeof(void*);h[0]=(EFI_HANDLE)1;return 0;}
+static EFI_STATUS SE(EFI_EVENT e){return 0;}
+static EFI_STATUS HP(EFI_HANDLE h,EFI_GUID*g,void**i){if(g==&gEfiDevicePathProtocolGuid) return EFI_NOT_FOUND; *i=&Sp;return 0;}
 static EFI_STATUS CE(UINT32 t,UINTN l,void*f,void*c,EFI_EVENT*e){return 0;}
 static EFI_STATUS ST(EFI_EVENT e,int t,UINT64 p){return 0;}
 static EFI_TPL RT(EFI_TPL t){return 4;}
@@ -40,13 +46,15 @@ static void Tick(int dx,int dy,int l,int r){ Next.RelativeMovementX=dx; Next.Rel
 static int Cnt(void){ int n=0; for(int i=0;i<64*48;i++) if(FB[i].Red||FB[i].Green||FB[i].Blue) n++; return n; }
 static int Diff(EFI_GRAPHICS_OUTPUT_BLT_PIXEL*Ref){ int d=0; for(int i=0;i<64*48;i++) if(memcmp(&Ref[i],&FB[i],3)) d++; return d; }
 int main(void){
-  BSv.LocateProtocol=LP; BSv.LocateHandleBuffer=LHB; BSv.HandleProtocol=HP; BSv.CreateEvent=CE; BSv.SetTimer=ST; BSv.RaiseTPL=RT; BSv.RestoreTPL=RS;
+  BSv.LocateProtocol=LP; BSv.LocateHandleBuffer=LHB; BSv.HandleProtocol=HP; BSv.CreateEvent=CE; BSv.SetTimer=ST; BSv.RaiseTPL=RT; BSv.RestoreTPL=RS; BSv.LocateHandle=LH; BSv.SignalEvent=SE;
   for (int i=0;i<64*48;i++){FB[i].Red=10;FB[i].Green=20;FB[i].Blue=30;}
   EFI_GRAPHICS_OUTPUT_BLT_PIXEL Ref[64*48]; memcpy(Ref,FB,sizeof FB);
   EFI_SIMPLE_POINTER_STATE St;
   PollMouse(0,0); assert(memcmp(Ref,FB,sizeof FB)==0);                    // hidden until the first event
   assert(Sp.GetState==WrapGetState);                                      // hooked
-  Tick(0,0,0,0); assert(memcmp(Ref,FB,sizeof FB)!=0);                    // first event: cursor appears at the centre
+  Tick(0,0,0,0); assert(memcmp(Ref,FB,sizeof FB)==0);                    // an empty event (no movement, no button) does not show it
+  Sp.GetState(&Sp,&St);
+  Tick(0,0,1,0); assert(memcmp(Ref,FB,sizeof FB)!=0);                    // first real event: cursor appears at the centre
   assert(mX==32 && mY==24);
 
   // consumers still get the events (no stealing): accumulated movement and button state

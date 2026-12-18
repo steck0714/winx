@@ -13,6 +13,9 @@
 #include <Library/BaseMemoryLib.h>
 #include <Library/IoLib.h>
 #include <Protocol/AbsolutePointer.h>
+#include "../MouseCursorDxe/SwitchMouseCursor.h"
+
+STATIC WINX_MOUSE_CURSOR_PROTOCOL  *mCursor;
 #include <Protocol/DevicePath.h>
 #include <Protocol/SimplePointer.h>
 
@@ -306,6 +309,15 @@ TouchPoll (IN EFI_EVENT Event, IN VOID *Context)
 
   if (mTouchActive != Ev.Touch) {
     mTouchActive = Ev.Touch;
+    if (Ev.Touch) {
+      // Finger down: operate the UI by touch, never with a drawn mouse arrow.
+      if (mCursor == NULL) {
+        gBS->LocateProtocol (&gWinXMouseCursorProtocolGuid, NULL, (VOID **)&mCursor);
+      }
+      if (mCursor != NULL && mCursor->HideForTouch != NULL) {
+        mCursor->HideForTouch (mCursor);
+      }
+    }
     gBS->SetTimer (
       mPollTimer,
       TimerPeriodic,
@@ -355,8 +367,12 @@ EFI_STATUS
 EFIAPI
 AbsPtrReset (IN EFI_ABSOLUTE_POINTER_PROTOCOL *This, IN BOOLEAN ExtendedVerification)
 {
+  EFI_TPL  Tpl;
+
+  Tpl = gBS->RaiseTPL (TPL_CALLBACK);      // TouchPoll() (TPL_CALLBACK) writes the same state
   ZeroMem (&mState, sizeof (mState));
   mStateChanged = FALSE;
+  gBS->RestoreTPL (Tpl);
   return EFI_SUCCESS;
 }
 
@@ -368,8 +384,12 @@ MousePtrReset (
   IN BOOLEAN                      ExtendedVerification
   )
 {
+  EFI_TPL  Tpl;
+
+  Tpl = gBS->RaiseTPL (TPL_CALLBACK);
   ZeroMem (&mMouseState, sizeof (mMouseState));
   mMouseStateChanged = FALSE;
+  gBS->RestoreTPL (Tpl);
   return EFI_SUCCESS;
 }
 
@@ -381,10 +401,16 @@ MousePtrGetState (
   OUT EFI_SIMPLE_POINTER_STATE     *State
   )
 {
+  EFI_TPL  Tpl;
+
   if (State == NULL) {
     return EFI_INVALID_PARAMETER;
   }
+
+  // Copy-then-clear must be atomic against TouchPoll(): a poll in between added motion that was then wiped.
+  Tpl = gBS->RaiseTPL (TPL_CALLBACK);
   if (!mMouseStateChanged) {
+    gBS->RestoreTPL (Tpl);
     return EFI_NOT_READY;
   }
 
@@ -393,6 +419,7 @@ MousePtrGetState (
   mMouseState.RelativeMovementY = 0;
   mMouseState.RelativeMovementZ = 0;
   mMouseStateChanged = FALSE;
+  gBS->RestoreTPL (Tpl);
   return EFI_SUCCESS;
 }
 
@@ -421,14 +448,19 @@ EFI_STATUS
 EFIAPI
 AbsPtrGetState (IN EFI_ABSOLUTE_POINTER_PROTOCOL *This, IN OUT EFI_ABSOLUTE_POINTER_STATE *State)
 {
+  EFI_TPL  Tpl;
+
   if (State == NULL) {
     return EFI_INVALID_PARAMETER;
   }
+  Tpl = gBS->RaiseTPL (TPL_CALLBACK);
   if (!mStateChanged) {
+    gBS->RestoreTPL (Tpl);
     return EFI_NOT_READY;
   }
   CopyMem (State, &mState, sizeof (*State));
   mStateChanged = FALSE;
+  gBS->RestoreTPL (Tpl);
   return EFI_SUCCESS;
 }
 
@@ -514,6 +546,23 @@ TouchPanelDxeInitialize (
     // FTM4 is polled at 20 ms while idle and 10 ms during contact. This keeps
     // touch responsive while halving idle I2C traffic relative to the active rate.
     Status = gBS->SetTimer (mPollTimer, TimerPeriodic, 2 * TOUCH_POLL_INTERVAL_100NS);
+  }
+  if (EFI_ERROR (Status)) {
+    // Returning an error unloads the image: the protocols installed above would point into freed memory.
+    if (mPollTimer != NULL) {
+      gBS->CloseEvent (mPollTimer);
+      mPollTimer = NULL;
+    }
+    gBS->UninstallMultipleProtocolInterfaces (mHandle,
+                    &gEfiDevicePathProtocolGuid,      &mDevicePath,
+                    &gEfiAbsolutePointerProtocolGuid, &mAbsPtr,
+                    &gEfiSimplePointerProtocolGuid,   &mMousePtr,
+                    NULL);
+    gBS->CloseEvent (mMouseWaitForInput);
+    mMouseWaitForInput = NULL;
+    mMousePtr.WaitForInput = NULL;
+    gBS->CloseEvent (mAbsPtr.WaitForInput);
+    mAbsPtr.WaitForInput = NULL;
   }
   return Status;
 }

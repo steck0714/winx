@@ -164,8 +164,8 @@ READ_LOCK_STATUS   = TRUE
 !endif
 !endif
 !endif
-!ifndef SWITCH_WOA
 !ifdef SWITCH_USB
+!ifndef SWITCH_WOA
   # USB host (Tegra210 UTMIP / EHCI) is opt-in: build with -D SWITCH_USB=1. Not needed to boot Windows
   # from microSD. Uses the hekate-derived PHY bring-up in PciEmulation and EhciDxeTegra (EhciDxe plus
   # a host-mode restore after HC reset).
@@ -174,18 +174,21 @@ READ_LOCK_STATUS   = TRUE
 !endif
   INF MdeModulePkg/Bus/Pci/NonDiscoverablePciDeviceDxe/NonDiscoverablePciDeviceDxe.inf
 !ifdef SWITCH_WOA
-  # hayato41200/Windows-for-Switch: board bring-up + stock xHCI. The XUSB firmware is NOT embedded by default;
-  # UsbPowerAuditDxe reads it from the SD/ESP (see Firmware/README.md). With -D EMBED_XUSB_FIRMWARE=TRUE it is
+  # Try the TianoCore xHCI driver first. USB1 EHCI stays dormant until UsbPowerAuditDxe requests fallback.
+  # The XUSB firmware is NOT embedded by default; UsbPowerAuditDxe reads it from the SD/ESP.
+  # With -D EMBED_XUSB_FIRMWARE=TRUE it is
   # found through GetSectionFromAnyFv instead.
   INF NintendoSwitchPkg/Drivers/UsbPowerAuditDxe/UsbPowerAudit.inf
-  # R392 (hayato41200): embed NVIDIA's firmware only with -D EMBED_XUSB_FIRMWARE=TRUE (private builds);
+  # Embed the XUSB firmware only with -D EMBED_XUSB_FIRMWARE=TRUE (private builds);
   # otherwise UsbPowerAuditDxe reads \tegra21x_xusb_firmware from the ESP (FAT volume).
 !if $(EMBED_XUSB_FIRMWARE) == TRUE
   FILE FREEFORM = 5A0F6A3E-2D4C-4C1B-9E51-7B3F168A0C42 {
     SECTION RAW = NintendoSwitchPkg/Firmware/tegra21x_xusb_firmware
   }
 !endif
-  INF MdeModulePkg/Bus/Pci/XhciDxe/XhciDxe.inf
+  INF NintendoSwitchPkg/Drivers/EhciPciEmulationDxe/PciEmulation.inf
+  INF NintendoSwitchPkg/Drivers/XhciDxeTegra/XhciDxeTegra.inf
+  INF NintendoSwitchPkg/Drivers/EhciDxeTegra/EhciDxeTegra.inf
 !else
 !ifdef SWITCH_USB
 !ifdef SWITCH_USB_STDEHCI

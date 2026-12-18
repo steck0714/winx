@@ -16,6 +16,10 @@
 #endif
 
 #define WINDOWS_LOADER L"\\EFI\\Microsoft\\Boot\\bootmgfw.efi"
+#define WINDOWS_BCD    L"\\EFI\\Microsoft\\Boot\\BCD"
+// winx layout: the boot files live under \switchroot\winx\windows (BOOTAA64.EFI next to EFI\Microsoft\Boot).
+#define WINX_WINDOWS_LOADER L"\\switchroot\\winx\\windows\\EFI\\Microsoft\\Boot\\bootmgfw.efi"
+#define WINX_WINDOWS_BCD    L"\\switchroot\\winx\\windows\\EFI\\Microsoft\\Boot\\BCD"
 STATIC BOOLEAN IsWindowsPartition (EFI_HANDLE Handle);
 #ifdef SWITCH_LITE_GPU
 VOID LiteGpuPowerCheck (VOID);
@@ -269,16 +273,34 @@ PrepareWindowsDevice (EFI_HANDLE Volume, CHAR16 *FileName, CONST CHAR8 Name[4])
 }
 #endif
 
+// TRUE when both the winx-layout boot manager and its BCD exist (quiet: no error output when absent).
+STATIC BOOLEAN
+WinxLayoutPresent (EFI_FILE_PROTOCOL *Root)
+{
+  EFI_FILE_PROTOCOL *File;
+  if (EFI_ERROR (Root->Open (Root, &File, WINX_WINDOWS_LOADER, EFI_FILE_MODE_READ, 0))) return FALSE;
+  File->Close (File);
+  if (EFI_ERROR (Root->Open (Root, &File, WINX_WINDOWS_BCD, EFI_FILE_MODE_READ, 0))) return FALSE;
+  File->Close (File);
+  return TRUE;
+}
+
 STATIC EFI_STATUS
 BootWindows (EFI_HANDLE Volume, EFI_SIMPLE_FILE_SYSTEM_PROTOCOL *Fs)
 {
   EFI_BOOT_MANAGER_LOAD_OPTION Option;
   EFI_DEVICE_PATH_PROTOCOL *Path;
   EFI_FILE_PROTOCOL *Root;
+  CONST CHAR16 *Loader = WINDOWS_LOADER;
+  CONST CHAR16 *Bcd = WINDOWS_BCD;
   EFI_STATUS Status = Fs->OpenVolume (Fs, &Root);
   if (EFI_ERROR (Status)) return Status;
-  Status = CheckBootFile (Root, WINDOWS_LOADER, "MZ", 2);
-  if (!EFI_ERROR (Status)) Status = CheckBootFile (Root, L"\\EFI\\Microsoft\\Boot\\BCD", "regf", 4);
+  if (WinxLayoutPresent (Root)) {
+    Loader = WINX_WINDOWS_LOADER;
+    Bcd = WINX_WINDOWS_BCD;
+  }
+  Status = CheckBootFile (Root, (CHAR16 *)Loader, "MZ", 2);
+  if (!EFI_ERROR (Status)) Status = CheckBootFile (Root, (CHAR16 *)Bcd, "regf", 4);
   if (!EFI_ERROR (Status)) Status = CheckBootFile (Root, L"\\Windows\\System32\\winload.efi", "MZ", 2);
   Root->Close (Root);
   if (EFI_ERROR (Status)) return Status;
@@ -302,7 +324,7 @@ BootWindows (EFI_HANDLE Volume, EFI_SIMPLE_FILE_SYSTEM_PROTOCOL *Fs)
   if (EFI_ERROR (UsbStatus)) Print (L"USB host preparation returned %r; XHC0 stays hidden.\r\n", UsbStatus);
 #endif
 #endif
-  Path = FileDevicePath (Volume, WINDOWS_LOADER);
+  Path = FileDevicePath (Volume, Loader);
   if (Path == NULL) return EFI_OUT_OF_RESOURCES;
   Status = EfiBootManagerInitializeLoadOption (&Option, LoadOptionNumberUnassigned,
       LoadOptionTypeBoot, LOAD_OPTION_ACTIVE, L"Windows 11 Lite", Path, NULL, 0);

@@ -45,9 +45,10 @@
   gEfiUsbIoProtocolGuid
   gEfiBlockIoProtocolGuid
   gEfiSimpleFileSystemProtocolGuid
+  gTegraUsbFallbackProtocolGuid
 
 [Guids]
   gEfiAcpi20TableGuid
 
 [Depex]
-  gPmicProtocolGuid AND gEfiSimpleTextOutProtocolGuid
+  gPmicProtocolGuid AND gEfiSimpleTextOutProtocolGuid AND gTegraUsbFallbackProtocolGuid

@@ -52,6 +52,17 @@ DefinitionBlock("DsdtTable.aml", "DSDT", 1, "NVIDIA", "TEGRA210", EFI_ACPI_ARM_O
             Name(_UID, 3)
         }
 
+#ifdef SWITCH_LITE_PROCESSOR_IDLE
+        // PoFx platform extension node for the Lite (T210B01) Tegra214Power driver
+        // (ruje0504-2/winx codex/sc7-neon-fixes). Not defined by default.
+        Device (PEP0)
+        {
+            Name (_HID, "SWOA0E01")
+            Name (_UID, Zero)
+            Name (_STA, 0x0F)
+        }
+#endif
+
         // Helper functions
         Method (GCRS, 3, NotSerialized)
         {

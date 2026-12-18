@@ -223,6 +223,7 @@ EFI_STATUS
 CaptureOnVolume (
   IN  EFI_HANDLE                       Handle,
   IN  EFI_GRAPHICS_OUTPUT_PROTOCOL    *Gop,
+  IN  BOOLEAN                         AllowFixedMedia,
   OUT CHAR16                          *SavedPath,
   IN  UINTN                           SavedPathChars
   )
@@ -256,7 +257,9 @@ CaptureOnVolume (
 
   Status = gBS->HandleProtocol (Handle, &gEfiBlockIoProtocolGuid, (VOID **)&BlockIo);
   if (EFI_ERROR (Status) || BlockIo == NULL || BlockIo->Media == NULL ||
-      !BlockIo->Media->MediaPresent || !BlockIo->Media->RemovableMedia)
+      !BlockIo->Media->MediaPresent ||
+      (!AllowFixedMedia && !BlockIo->Media->RemovableMedia) ||
+      (AllowFixedMedia && BlockIo->Media->ReadOnly))
   {
     return EFI_UNSUPPORTED;
   }
@@ -426,6 +429,7 @@ WinxCaptureBootMenuScreenshot (
   EFI_HANDLE                      *Handles;
   UINTN                           HandleCount;
   UINTN                           Index;
+  UINTN                           Pass;
 
   if ((SavedPath == NULL) || (SavedPathChars == 0)) {
     return EFI_INVALID_PARAMETER;
@@ -448,15 +452,19 @@ WinxCaptureBootMenuScreenshot (
     return Status;
   }
 
+  // Pass 0: removable media (the SD card normally reports itself this way).
+  // Pass 1: any writable FAT volume, for SD drivers that report RemovableMedia = FALSE.
   LastStatus = EFI_NOT_FOUND;
-  for (Index = 0; Index < HandleCount; ++Index) {
-    Status = CaptureOnVolume (Handles[Index], Gop, SavedPath, SavedPathChars);
-    if (!EFI_ERROR (Status)) {
-      LastStatus = EFI_SUCCESS;
-      break;
-    }
-    if (Status != EFI_UNSUPPORTED && Status != EFI_WRITE_PROTECTED && Status != EFI_ACCESS_DENIED) {
-      LastStatus = Status;
+  for (Pass = 0; Pass < 2; ++Pass) {
+    for (Index = 0; Index < HandleCount; ++Index) {
+      Status = CaptureOnVolume (Handles[Index], Gop, (BOOLEAN)(Pass == 1), SavedPath, SavedPathChars);
+      if (!EFI_ERROR (Status)) {
+        FreePool (Handles);
+        return EFI_SUCCESS;
+      }
+      if (Status != EFI_UNSUPPORTED && Status != EFI_WRITE_PROTECTED && Status != EFI_ACCESS_DENIED) {
+        LastStatus = Status;
+      }
     }
   }
 

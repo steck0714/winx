@@ -19,6 +19,9 @@ typedef struct {
   WINX_BOOT_CATEGORY            Category;
 } WINX_CUSTOM_BOOT_ENTRY;
 
+// Set by the BDS once it has already waited for storage, so the menu does not wait a second time.
+extern BOOLEAN  gWinxStorageWaited;
+
 EFI_STATUS
 WinxBootEntriesLoad (
   OUT WINX_CUSTOM_BOOT_ENTRY  **Entries,
