@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1536" height="1024" viewBox="0 0 1536 1024">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#0a1020"/><stop offset="1" stop-color="#05070f"/>
+    </linearGradient>
+    <linearGradient id="blue" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#1a5cff"/><stop offset="1" stop-color="#18a0ff"/>
+    </linearGradient>
+    <linearGradient id="corner" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#1d5bff"/><stop offset="1" stop-color="#0a1020" stop-opacity="0"/>
+    </linearGradient>
+  </defs>
+  <rect width="1536" height="1024" fill="url(#bg)"/>
+  <polygon points="0,0 290,0 0,300" fill="url(#corner)"/>
+  <polyline points="0,750 232,750 298,822 474,822" fill="none" stroke="#1a5cff" stroke-width="2"/>
+  <polyline points="0,860 260,860 326,930 620,930" fill="none" stroke="#243049" stroke-width="2"/>
+  <g fill="#1a5cff"><polygon points="52,894 74,870 90,870 68,894"/><polygon points="94,894 116,870 132,870 110,894"/><polygon points="136,894 158,870 174,870 152,894"/></g>
+  <g font-family="Inter, DejaVu Sans, sans-serif" font-size="18" letter-spacing="5" fill="#4a5672" text-anchor="end">
+    <text x="1447" y="68">BOOT</text><text x="1447" y="100">DRIVERS</text><text x="1447" y="133">ACPI</text><text x="1447" y="166">PLATFORM</text>
+  </g>
+  <rect x="1474" y="54" width="2" height="114" fill="#1a5cff"/>
+  <g transform="translate(-60 50) rotate(25 1380 800)" opacity="0.9">
+    <rect x="1180" y="620" width="360" height="360" rx="14" fill="none" stroke="#1d2840" stroke-width="3"/>
+    <rect x="1215" y="655" width="290" height="290" rx="10" fill="none" stroke="#1d2840" stroke-width="2"/>
+    <text x="1360" y="810" font-family="Inter, DejaVu Sans, sans-serif" font-size="40" fill="#2a3652" text-anchor="middle">T210</text>
+    <text x="1360" y="858" font-family="Inter, DejaVu Sans, sans-serif" font-size="30" fill="#2a3652" text-anchor="middle">T214</text>
+  </g>
+  <g font-family="Inter, DejaVu Sans, sans-serif" font-weight="800">
+    <text x="474" y="512" font-size="230" fill="#ffffff" letter-spacing="-8">Win</text>
+    <text x="896" y="512" font-size="230" fill="url(#blue)" letter-spacing="-8">X</text>
+  </g>
+  <text x="753" y="584" text-anchor="middle" font-family="Inter, DejaVu Sans, sans-serif" font-size="30" letter-spacing="11" fill="#e8ecf8">UEFI FIRMWARE FOR T210 / T214</text>
+</svg>
