@@ -638,6 +638,9 @@ PlatformBootManagerAfterConsole (
 
         gBS->Stall (100000);
       }
+
+      // WINX_BDS_RECONNECT: power is up now, so bind the drivers that could not start before it.
+      EfiBootManagerConnectAll ();
     }
   }
 
