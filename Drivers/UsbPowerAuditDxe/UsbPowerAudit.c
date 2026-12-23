@@ -4342,6 +4342,11 @@ STATIC BOOLEAN R395AudioTone (BOOLEAN PlayTone) {
            Car[CAR_CLK_SOURCE_D_AUDIO / 4], Pmc[PMC_CLAMP_STATUS / 4]);
     Started = R379ClockOn (CAR_CLK_OUT_ENB_V, CAR_RST_DEVICES_V, CAR_CLK_ENB_V_SET, CAR_RST_DEV_V_SET,
                            CAR_RST_DEV_V_CLR, CLK_V_D_AUDIO_BIT, CAR_CLK_SOURCE_D_AUDIO, 0xC0000000U);
+    // APE (CLK_Y bit 6) and APB2APE (CLK_V bit 11) clocks, needed before any APE
+    // register access. InitializeB01Audio already enables both.
+    Car[0x29C / 4] = CLK_Y_APE_BIT;               // CLK_ENB_Y_SET
+    Car[CAR_CLK_ENB_V_SET / 4] = 1U << 11;        // APB2APE
+    gBS->Stall (10);
     if ((Car[CAR_RST_DEVICES_Y / 4] & CLK_Y_APE_BIT) != 0) {
       Car[CAR_RST_DEV_Y_CLR / 4] = CLK_Y_APE_BIT;
       gBS->Stall (10);
