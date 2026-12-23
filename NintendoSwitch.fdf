@@ -179,6 +179,8 @@ READ_LOCK_STATUS   = TRUE
 !endif
 !endif
 !endif
+!endif
+!endif
 !ifdef SWITCH_USB
 !ifndef SWITCH_WOA
   # USB host (Tegra210 UTMIP / EHCI) is opt-in: build with -D SWITCH_USB=1. Not needed to boot Windows
