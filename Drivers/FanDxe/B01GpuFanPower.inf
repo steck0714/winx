@@ -1,0 +1,39 @@
+# SPDX-License-Identifier: GPL-2.0-only
+[Defines]
+  INF_VERSION = 0x00010005
+  BASE_NAME = B01GpuFanPowerDxe
+  FILE_GUID = 8AD8EDB7-08D7-4AB9-A344-7E0E23F3083D
+  MODULE_TYPE = DXE_DRIVER
+  VERSION_STRING = 1.0
+  ENTRY_POINT = FanDxeInitialize
+
+[Sources]
+  FanDxe.c
+
+[Packages]
+  MdePkg/MdePkg.dec
+  NintendoSwitchPkg/NintendoSwitch.dec
+
+[LibraryClasses]
+  BaseLib
+  IoLib
+  DebugLib
+  PcdLib
+  UefiBootServicesTableLib
+  UefiDriverEntryPoint
+  GpioLib
+  ClockLib
+  I2cLib
+
+[FixedPcd]
+  gNintendoSwitchPkgTokenSpaceGuid.PcdSwitchFanDuty
+
+[Protocols]
+  gPmicProtocolGuid
+  gTegraPinMuxProtocolGuid
+
+[Depex]
+  gPmicProtocolGuid AND gTegraPinMuxProtocolGuid
+
+[BuildOptions]
+  GCC:*_*_AARCH64_CC_FLAGS = -DSWITCH_B01_GPU_FAN=1

@@ -7,7 +7,7 @@
 #include "../core/msgbuf_control.h"
 
 typedef struct SWIFI_SHARED_BUFFER {
-    WDFCOMMONBUFFER Handle;
+    SWIFI_DMA_BUFFER *Handle;
     PUCHAR Memory;
     PHYSICAL_ADDRESS Logical;
     SIZE_T Length;
@@ -15,7 +15,7 @@ typedef struct SWIFI_SHARED_BUFFER {
 
 typedef struct SWIFI_SHARED {
     SWIFI_CHIP *Chip;
-    WDFDMAENABLER Dma;
+    SWIFI_DMA_OWNER *Dma;
     SWIFI_WIN_RING *H2d; /* Common submission rings followed by dynamic flows. */
     SWIFI_WIN_RING D2h[3];
     SWIFI_SHARED_BUFFER Indices;
@@ -39,7 +39,7 @@ typedef struct SWIFI_SHARED {
 
 /* Common 32-bit DMA allocation; caller owns it up to confirmed completion/reset. */
 _IRQL_requires_(PASSIVE_LEVEL)
-NTSTATUS SwifiSharedCreateBuffer(WDFDMAENABLER Dma, SIZE_T Length, SWIFI_SHARED_BUFFER *Buffer);
+NTSTATUS SwifiSharedCreateBuffer(SWIFI_DMA_OWNER *Dma, SIZE_T Length, SWIFI_SHARED_BUFFER *Buffer);
 _IRQL_requires_(PASSIVE_LEVEL)
 VOID SwifiSharedDeleteBuffer(SWIFI_SHARED_BUFFER *Buffer);
 
@@ -50,7 +50,7 @@ VOID SwifiSharedDeleteBuffer(SWIFI_SHARED_BUFFER *Buffer);
  * On a post-publication failure, retain the object and reset hardware before
  * deletion. A pre-publication allocation failure is cleaned up internally. */
 _IRQL_requires_(PASSIVE_LEVEL)
-NTSTATUS SwifiSharedPrepare(SWIFI_SHARED *Shared, SWIFI_CHIP *Chip, WDFDMAENABLER Dma);
+NTSTATUS SwifiSharedPrepare(SWIFI_SHARED *Shared, SWIFI_CHIP *Chip, SWIFI_DMA_OWNER *Dma);
 
 /* Call after transport/callback initialization, before KMDF interrupt enable.
  * DMA exposure is recorded even if the PCI command readback fails. Neither

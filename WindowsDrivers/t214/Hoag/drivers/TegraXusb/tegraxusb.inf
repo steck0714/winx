@@ -12,6 +12,7 @@ PnpLockdown=1
 
 [Models.NTarm64]
 %Device%=Xusb,ACPI\SWOA0D02
+%Device%=Xusb,ACPI\SWOA0D03
 
 [Xusb.NT]
 CopyFiles=DriverFiles
@@ -46,5 +47,5 @@ tegraxusb.sys=1
 
 [Strings]
 Provider="SwitchWOA"
-Device="Switch Lite XUSB Firmware Mailbox"
-Disk="Switch Lite XUSB Sideband Driver"
+Device="Switch B01 XUSB Firmware Mailbox"
+Disk="Switch B01 XUSB Sideband Driver"

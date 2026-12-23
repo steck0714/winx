@@ -1,0 +1,117 @@
+{
+  "status": "accepted on Switch Lite and selected daily baseline",
+  "candidate_version": "1.0.0.15",
+  "previous_version": "1.0.0.14",
+  "previous_signed_sys_sha256": "3db052e29ce3ea98f48704dd31222ab58cfbc9faccbb6cec278f732ef6772f60",
+  "problem": "BatteryClassIoctl enters through the WDM IRP preprocess callback, before KMDF queue power management. QueryStatus could perform SPB I/O and undo the charging hold after self-managed I/O suspend; BatteryTemperature could still issue SPB reads.",
+  "change": "Check Stopping under the existing device lock in both hardware-reading class callbacks, returning STATUS_DEVICE_NOT_READY while preserving static metadata access.",
+  "host_control": "python3 drivers/SwitchBattery/tests/test-suspend-queries.py",
+  "host_result": "pass with ASan and UBSan; the same control rejects the previous source at the expected stopped-query assertion",
+  "covered": [
+    "status and temperature queries after suspend",
+    "a query queued before suspend that acquires the lock after suspend",
+    "charging hold preserved without hardware reads or writes",
+    "static metadata while stopped",
+    "normal D0 queries",
+    "invalid battery tags and short metadata buffers",
+    "I2C errors propagate without publishing stale outputs"
+  ],
+  "existing_controls": [
+    "charge policy",
+    "IRP ownership",
+    "USB-PD current selection",
+    "charge-limit hysteresis",
+    "gauge telemetry conversion"
+  ],
+  "hardware": {
+    "date": "2026-11-29",
+    "board": "Nintendo Switch Lite HDH-001 / Tegra T214",
+    "abi": "native ARM64 kernel and acceptance client",
+    "boot": 118922,
+    "device_id": "ACPI\\SWOA0314\\0",
+    "pnp_status": "OK",
+    "code": 0,
+    "service_state": "Running",
+    "selected_inf": "oem3.inf",
+    "selected_version": "1.0.0.15",
+    "driver_entry_trace": 15,
+    "inf_sha256": "e0c4a90c8fbd97aed1a6afcf58d158b95c052eca124553b22487de85b171d928",
+    "sys_sha256": "69d68c3927e462e41dab26b77f58894719dfcf156cf85433d0c984795381eb3d",
+    "final_wmi": {
+      "version": "1.0.0.15",
+      "inf": "oem3.inf"
+    },
+    "windows_sys_and_catalog_member_verification": "passed before installation, including INF and SYS catalog membership",
+    "read_only_client_sha256": "aee851912a0afa76997263dc8ab1ad46560f350e11aff074eb24ea3064d16f5b",
+    "boundaries": {
+      "valid_tag_information_status_temperature_limit_telemetry": "pass before and after battery-only PnP restart",
+      "invalid_tag_error": 433,
+      "short_class_and_private_output_error": 122,
+      "last_apply_status": 0
+    },
+    "observation_seconds": 30,
+    "observation": {
+      "summary": true,
+      "total": 112,
+      "passed": 111,
+      "failed": 1,
+      "trailing_passed": 103
+    },
+    "transient_open_failures": [
+      {
+        "sample": 8,
+        "stage": "open",
+        "error": 2
+      }
+    ],
+    "restored_previous_baseline_before_promotion": true,
+    "restored_previous_sys_sha256": "3db052e29ce3ea98f48704dd31222ab58cfbc9faccbb6cec278f732ef6772f60",
+    "promotion": "same immutable SYS/INF/CAT as trial, after independently qualified trial and original restoration",
+    "permanent_rollback_directory": "%LOCALAPPDATA%\\SwitchWOA\\DriverBackups\\Battery-1.0.0.14-20261129",
+    "rollback_files_verified": 4,
+    "charge_limit_before_after": 85,
+    "i2c_connections": 2,
+    "critical_whea_tdr_bugcheck_events": 0,
+    "windows_reboots": 0,
+    "gpu_powertray_loader_startup_and_daily_policy": "unchanged from this window handoff",
+    "gpu_kmd_sha256": "895d990179ba0cc1e0a67a5a7d72182112967a9d0e8b577afde57a73e69bda63",
+    "powertray_sha256": "60391a68ae70850ee31b99593c65130b95dfe605ada3e64e39c5c61a4074099c",
+    "cleanup": {
+      "stage_removed": true,
+      "tasks_removed": 3,
+      "owned_processes": 0
+    },
+    "archived_device_files": 147,
+    "sticky_last_gauge_error": {
+      "before": 3221225860,
+      "after": 3221225860,
+      "note": "Existing registry diagnostic retained; live query and apply status pass. The run did not clear diagnostic values."
+    }
+  },
+  "scope": "Correctness at the battery-class power-state boundary. No charging thresholds, current limits, voltage settings, PD policy or performance claim is changed. Host models do not establish a physical charging fault or the cause of an earlier reboot.",
+  "candidate_unsigned_arm64_sha256": "4623d6c97018e52c5d52e552408ebda6bdb3823a38c7ec7208e22818bef73a26",
+  "target_build": "Full ARM64 KMDF 1.15 SYS, WDK/SDK 26100, clang-cl /W4 /WX, lld-link",
+  "implemented_source_commit": "1ad5b5aedc4612b185907b478dec9a571863573e",
+  "candidate_signed_sys_sha256": "69d68c3927e462e41dab26b77f58894719dfcf156cf85433d0c984795381eb3d",
+  "candidate_inf_sha256": "e0c4a90c8fbd97aed1a6afcf58d158b95c052eca124553b22487de85b171d928",
+  "signed_catalog_sha256": "3f54d97cd0632bbdcbcc8b68cace9d1c78625221cd49b1e014872f54ebe12ea6",
+  "evidence_sha256": {
+    "prepare-qualified.json": "d4884639e774991a32eb3062de018e5636afacbe952aff28d148367eb8b39e09",
+    "trial-qualified.json": "f710ad09c26223fe5bff75243f0a58cb6497df43533a03368025a4d23fe059ed",
+    "promote-qualified.json": "6556b67defa3d0bc1c1dd569632c2fb490a15d553a6522e815742087bd8abc97",
+    "final-qualified.json": "ce645d01f0634c488e5f323d369e356c8239aba71561ea4f2ac27c2fa13f8534",
+    "cleanup.json": "971cfe1540e4686036b4337bfc4dd8c95fe4b8acddb7a49dc1e430bc03b20a89",
+    "lease-return.json": "e97ef189c9f3df3b86c48cff38ed5e11b5f1a106f092a5851c8e1144206b07fa",
+    "device/permanent-rollback-qualified.json": "fcfc9ef2b4299892ff3f811472cf8cdd9c9a3586d931f742b6d02e8690c44f5c",
+    "device/trial-observe.jsonl": "079ebd7615b04aa90010f66786d54b5d33f03fb03d24c0611af2ae2076d54e9a",
+    "device/trial-installed.json": "6c80981c92719bb419ee6acbed6ac980d6d9ba33a14d44a5018851cf437a67f9",
+    "device/trial-restored.json": "605b2c78d5cab8c4f4f6bae5df50c6c1cc13bc7043724a5d529685afc58c0fe1"
+  },
+  "limitations": [
+    "The hardware run verifies query boundaries, device rebind, recovery and selected runtime identity; it does not prove that the particular stopped-query lock race was hit on hardware. The actual-callback pthread regression supplies that interleaving evidence.",
+    "One 30-second rebind observation in one Windows boot; no new cold-boot, long standby, full charge/recharge-cycle, acoustic or Wi-Fi fault-injection acceptance.",
+    "The current battery ACPI profile has two I2C connections, so the optional BM92T role/contract path was not exercised.",
+    "No FPS, power-consumption, charging-speed or battery-life improvement is claimed.",
+    "Earlier failed executor attempts remain archived and do not count as successful trials."
+  ]
+}

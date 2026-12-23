@@ -270,7 +270,8 @@ NTSTATUS SwifiHardwareRelease(SWIFI_HARDWARE *H)
     SwifiWinDeleteTransportAfterReset(&H->Transport);
     SwifiChipUnmapAfterReset(&H->Chip);
     if (H->Dma) {
-        WdfObjectDelete(H->Dma);
+        Status = SwifiDmaDeleteAfterStop(H->Dma);
+        if (!NT_SUCCESS(Status)) return Status;
         H->Dma = NULL;
     }
     SwifiUnmapResources(&H->Bus);

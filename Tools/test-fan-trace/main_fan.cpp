@@ -16,7 +16,7 @@ void shim_debug (unsigned level, const char *fmt, ...) {
 
 extern EFI_STATUS FanDxeInitialize (EFI_HANDLE ImageHandle, EFI_SYSTEM_TABLE *SystemTable);
 
-#ifdef SWITCH_LITE_FAN
+#if defined(SWITCH_LITE_FAN) || defined(SWITCH_B01_GPU_FAN)
 void clock_enable_i2c (uint32_t bus) { if (bus != 0) abort (); }
 void i2c_init (uint32_t bus) { if (bus != 0) abort (); }
 #endif

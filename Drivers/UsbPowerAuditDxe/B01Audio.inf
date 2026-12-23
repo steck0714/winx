@@ -1,0 +1,57 @@
+[Defines]
+  INF_VERSION                    = 0x00010005
+  BASE_NAME                      = B01AudioDxe
+  FILE_GUID                      = 7b2ae6db-7be5-4edf-9da8-d8734561850d
+  MODULE_TYPE                    = DXE_DRIVER
+  VERSION_STRING                 = 1.0
+  ENTRY_POINT                    = B01AudioInitialize
+
+[Sources.common]
+  UsbPowerAudit.c
+  WinXAudioOutput.h
+  t214/audio-pads.h
+
+[Packages]
+  MdePkg/MdePkg.dec
+  MdeModulePkg/MdeModulePkg.dec
+  ArmPkg/ArmPkg.dec
+  NintendoSwitchPkg/NintendoSwitch.dec
+
+[LibraryClasses]
+  UefiDriverEntryPoint
+  UefiBootServicesTableLib
+  DxeServicesTableLib
+  DxeServicesLib
+  UefiLib
+  BaseLib
+  BaseMemoryLib
+  IoLib
+  PrintLib
+  CacheMaintenanceLib
+  ArmLib
+  I2cLib
+  ClockLib
+  NonDiscoverableDeviceRegistrationLib
+
+[Protocols]
+  gWinXAudioOutputProtocolGuid
+  gPmicProtocolGuid
+  gEfiSimpleTextOutProtocolGuid
+  gEdkiiNonDiscoverableDeviceProtocolGuid
+  gEfiDevicePathProtocolGuid
+  gEfiPciIoProtocolGuid
+  gEfiDriverBindingProtocolGuid
+  gEfiComponentName2ProtocolGuid
+  gEfiUsb2HcProtocolGuid
+  gEfiUsbIoProtocolGuid
+  gEfiBlockIoProtocolGuid
+  gEfiSimpleFileSystemProtocolGuid
+
+[Guids]
+  gEfiAcpi20TableGuid
+
+[Depex]
+  gPmicProtocolGuid AND gEfiSimpleTextOutProtocolGuid
+
+[BuildOptions]
+  GCC:*_*_AARCH64_CC_FLAGS = -DSWITCH_B01_AUDIO=1

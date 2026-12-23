@@ -26,5 +26,25 @@ int main(void)
     check(SwBatLite, 5000, 400, 0, 0);
     check(SwBatErista, 9000, 3000, 0, 2000);
     check(SwBatErista, 15000, 1000, 0, 900);
-    puts("PD contract, Vali input limits and legacy current bins passed");
+    for (unsigned board=SwBatIowa;board<=SwBatAula;++board) {
+        check(board,5000,3000,3000,2000);
+        check(board,9000,3000,3000,2000);
+        check(board,12000,3000,3000,1500);
+        check(board,15000,2600,2000,1200);
+        check(board,9000,3000,1500,900);
+        check(board,5000,3000,400,0);
+        check(board,9000,3000,0,500);
+        check(board,20000,3000,3000,500);
+    }
+    assert(SwBatBoardMatches(SwBatErista,0x2111,0xfc));
+    assert(SwBatBoardMatches(SwBatLite,0x2121,0x200f8));
+    assert(!SwBatBoardMatches(SwBatErista,0x2120,4));
+    assert(!SwBatBoardMatches(SwBatLite,0x2120,0x20100));
+    assert(SwBatBoardMatches(SwBatIowa,0x2121,0x104f8));
+    assert(SwBatBoardMatches(SwBatAula,0x2120,0x40000));
+    assert(!SwBatBoardMatches(SwBatIowa,0x2120,0x20000));
+    assert(!SwBatBoardMatches(SwBatAula,0x2110,0x40000));
+    assert(!SwBatBoardMatches(SwBatAula,0x2120,0x40004));
+    assert(!SwBatBoardMatches(SwBatLite,0x2120,0x40000));
+    puts("PD contract, distinct Vali/Iowa/Aula limits, board identity and legacy current bins passed");
 }

@@ -151,8 +151,10 @@ static NTSTATUS Stop(WDFDEVICE device, WDF_POWER_DEVICE_STATE target)
     DECLARE_CONST_UNICODE_STRING(name, L"MailboxRequests");
     WdfInterruptAcquireLock(d->Interrupt);
     ULONG count = d->Messages;
-    if (target == WdfPowerDeviceD3Final)
-        d->Notified = FALSE;
+    UNREFERENCED_PARAMETER(target);
+    // A fresh Falcon epoch needs a new enable-messages handshake after Dx.
+    // Do not let an old D0 acknowledgement satisfy a new start.
+    d->Notified = FALSE;
     WdfInterruptReleaseLock(d->Interrupt);
     Trace(device, &name, count);
     return STATUS_SUCCESS;

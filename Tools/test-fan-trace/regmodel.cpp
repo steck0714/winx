@@ -51,6 +51,7 @@ Scenario parse_scenario (int argc, char **argv) {
     const char *a = argv[i];
     if      (!strncmp (a, "--duty=", 7))    s.duty = strtoul (a + 7, 0, 0);
     else if (!strncmp (a, "--hidrev=", 9))  s.hidrev = strtoul (a + 9, 0, 0);
+    else if (!strncmp (a, "--odm4=", 7)) s.odm4 = strtoul (a + 7, 0, 0);
     else if (!strncmp (a, "--pwm-clk=", 10)) {
       const char *v = a + 10;
       s.pwm_clk = !strcmp (v, "on") ? 1 : !strcmp (v, "off") ? 2 : !strcmp (v, "rst") ? 3 : !strcmp (v, "noclk") ? 0 : -1;
@@ -71,6 +72,7 @@ void prefill_registers (const Scenario &s) {
 
   // identity
   g_val[APB_MISC + 0x804] = s.hidrev;
+  g_val[0x7000f9d8] = s.odm4;
 
   // clocks: other peripherals running, PWM per scenario
   uint32_t enb = 0x3A00A5C0 & ~(1u << 17), rst = 0x04000100 & ~(1u << 17);

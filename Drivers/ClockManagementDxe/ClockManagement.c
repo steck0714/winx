@@ -18,6 +18,9 @@
 #include <Protocol/ClockManagement.h>
 #include <Protocol/UBootClockManagement.h>
 #include "Include/UBootClkImpl.h"
+#ifdef SWITCH_DOCK_DISPLAY
+#include "DockHpd.h"
+#endif
 
 STATIC
 EFI_STATUS
@@ -225,6 +228,13 @@ ClockManagementDxeInitialize
     EFI_HANDLE ProtoHandle = NULL;
 
     UbInitialize();
+#ifdef SWITCH_DOCK_DISPLAY
+    // Optional display preparation must not suppress the shared clock API.
+    {
+        EFI_STATUS DockStatus = WinxDockPrepareHpd ();
+        DEBUG ((DEBUG_INFO, "Switch DP HPD handoff: %r\n", DockStatus));
+    }
+#endif
 
     Status = gBS->InstallMultipleProtocolInterfaces(
         &ProtoHandle,

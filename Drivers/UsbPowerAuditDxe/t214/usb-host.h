@@ -3,6 +3,11 @@
  * The image lives in reserved system memory for the lifetime of the Falcon. */
 #include <Protocol/LoadedImage.h>
 #include "../../XusbInitApp/XusbPort.h"
+#ifdef SWITCH_B01_USB
+#include "../../../Platforms/Switch/SwitchBoardDetect.h"
+#include "b01-uphy.h"
+#include "b01-usb-pins.h"
+#endif
 
 #define LITE_XUSB_FILE L"\\SwitchWOA\\Usb\\tegra210b01_xusb_firmware"
 #define XUSB_LIC1 0x60004100U
@@ -146,12 +151,21 @@ EFI_STATUS EFIAPI LiteUsbPrepareMain (EFI_HANDLE Image, EFI_SYSTEM_TABLE *System
   EFI_STATUS Status;
   UINT32 Asid = 0, LicClass, Id, Cap, Op;
   BOOLEAN Decode = FALSE, Dma = FALSE;
+#ifdef SWITCH_B01_USB
+  B01_USB_PINS Pins = {0};
+#endif
   CONST CHAR16 *Stage;
   (VOID)SystemTable;
   if ((MmioRead32 (0x70000804) & 0xFFF0) != 0x2120) return EFI_UNSUPPORTED;
   Status = LiteReadXusb (Image, &Address, &Size);
   if (EFI_ERROR (Status)) return Status;
   Status = EFI_DEVICE_ERROR;
+#ifdef SWITCH_B01_USB
+  Stage = L"B01 source pins and charger handoff";
+  if (!B01UsbPreparePins (&Pins)) goto Failed;
+  Stage = L"shared B01 UPHY";
+  if (!B01UsbPrepareUphy ()) goto Failed;
+#endif
   Stage = L"USB PLL lock";
   if (!LiteUsbPlls ()) goto Failed;
   Stage = L"host power and clocks";
@@ -197,6 +211,10 @@ EFI_STATUS EFIAPI LiteUsbPrepareMain (EFI_HANDLE Image, EFI_SYSTEM_TABLE *System
 
 Failed:
   Print (L"XUSB preparation stopped at %s.\r\n", Stage);
+#ifdef SWITCH_B01_USB
+  // Pin state is independent of the Falcon's retained DMA buffer.
+  if (!B01UsbRestorePins (&Pins)) Print (L"B01 USB source pin rollback readback failed.\r\n");
+#endif
   if (Dma) {
     MmioAnd16 (XUSB_FPCI_BASE + 4, (UINT16)~BIT2);
     MmioWrite32 (CAR_BASE + 0x310, BIT25);
@@ -206,3 +224,13 @@ Failed:
   gBS->FreePages (Address, EFI_SIZE_TO_PAGES (Size));
   return Status;
 }
+
+#ifdef SWITCH_B01_USB
+EFI_STATUS EFIAPI B01UsbPrepareMain (EFI_HANDLE Image, EFI_SYSTEM_TABLE *SystemTable)
+{
+  WINX_SWITCH_BOARD Board=WinxSwitchDetectBoard().Board;
+  if(!WinxSwitchBuildMatchesBoard(Board) ||
+     (Board!=WinxSwitchBoardIowa && Board!=WinxSwitchBoardAula))return EFI_UNSUPPORTED;
+  return LiteUsbPrepareMain(Image,SystemTable);
+}
+#endif

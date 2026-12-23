@@ -37,10 +37,10 @@ typedef int32_t NTSTATUS;
 #define USBC_POLL_MS 500
 #define WDF_REL_TIMEOUT_IN_MS(x) (x)
 #define VOID void
-struct device { void *Charger, *Pd, *Timer, *UsbcTimer; unsigned Lock, Stopping, PdConfigured; };
+struct device { void *Gauge,*Charger, *Pd, *Timer, *UsbcTimer; unsigned GaugeId,ChargerId,PdId,Connections; unsigned Lock, Stopping, PdConfigured; struct {uint64_t SampleTime;} BoardCharge; };
 typedef struct device *PSWBAT_DEVICE, *WDFDEVICE;
 static uint8_t regs[256], before[256];
-static unsigned ops, writes, fail_at, corrupt, timers, pd_calls;
+static unsigned ops, writes, fail_at, corrupt, timers, pd_calls, board_calls,opens,open_fail;
 static uint32_t trace_before, trace_after, trace_status;
 static void SwBatTrace(const wchar_t *n, ULONG v) {
     if (!wcscmp(n,L"ChargeTimerBefore")) trace_before=v;
@@ -64,17 +64,19 @@ static void WdfWaitLockAcquire(unsigned lock,void *unused){(void)unused;assert(l
 static void WdfWaitLockRelease(unsigned lock){assert(lock==1);}
 static void WdfTimerStart(void *t,unsigned ms){assert(t && ms);++timers;}
 static NTSTATUS SwBatConfigurePd(WDFDEVICE d,PSWBAT_DEVICE p){assert(d==p);++pd_calls;return 0;}
+static NTSTATUS SwBatOpenTarget(WDFDEVICE d,unsigned id,void **out){assert(d&&id<3);++opens;if(opens==open_fail)return IO_ERROR;*out=d;return 0;}
+static NTSTATUS SwBatUpdateBoardCharge(PSWBAT_DEVICE d){assert(d->BoardCharge.SampleTime==0);++board_calls;return 0;}
 static void SwBatUsbcStart(PSWBAT_DEVICE d){assert(d->Pd && (regs[5]&0xbe)==0x8a);}
 static void reset(unsigned timer) {
     memset(regs,0x55,sizeof(regs));regs[10]=0x2f;regs[2]=0x48;regs[5]=timer;
     memcpy(before,regs,sizeof(regs));
-    ops=writes=fail_at=corrupt=timers=pd_calls=0;
+    ops=writes=fail_at=corrupt=timers=pd_calls=board_calls=opens=open_fail=0;
     trace_before=trace_after=trace_status=UINT32_MAX;
 }
 '''
 checks = r'''
 int main(void) {
-    struct device d={.Charger=&d,.Lock=1,.Timer=&d,.Stopping=1};
+    struct device d={.Gauge=&d,.Charger=&d,.Lock=1,.Timer=&d,.Stopping=1};
     /* All incoming REG05 settings preserve indicator/JEITA bits and limits. */
     for (unsigned v=0;v<256;++v) {
         reset(v);unsigned target=(v&0x41)|0x8a;
@@ -100,11 +102,14 @@ int main(void) {
     reset(2);d.Charger=NULL;
     assert(SwBatConfigureChargePolicy(&d)==STATUS_DEVICE_NOT_READY && !ops);
     d.Charger=&d;
-    reset(2);assert(SwBatEvtSelfManagedIoRestart(&d)==0);
+    reset(2);d.BoardCharge.SampleTime=999;assert(SwBatEvtSelfManagedIoRestart(&d)==0&&board_calls==1);
     assert(regs[5]==0x8a && !d.Stopping && timers==1 && !pd_calls);
     reset(2);d.Pd=d.UsbcTimer=&d;
     assert(SwBatEvtSelfManagedIoRestart(&d)==0);
     assert(regs[5]==0x8a && timers==2 && pd_calls==1 && d.PdConfigured);
+    reset(2);d.Gauge=d.Charger=d.Pd=NULL;d.Connections=3;d.Stopping=1;
+    assert(SwBatEvtSelfManagedIoRestart(&d)==0&&opens==3&&d.Gauge&&d.Charger&&d.Pd&&!d.Stopping);
+    reset(2);d.Gauge=NULL;d.Stopping=1;open_fail=1;assert(SwBatEvtSelfManagedIoRestart(&d)==IO_ERROR&&d.Stopping&&!timers);
     puts("Battery charge policy: bounded REG05 writes, preserved limits, I2C errors and PD-independent restart passed");
 }
 '''

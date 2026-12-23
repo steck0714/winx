@@ -15,6 +15,15 @@
 
 Unless a line explicitly says **Physical readback**, numerical addresses, IRQs, GPIOs, clock rates, voltages, PCIe windows and register values are **source-derived / theoretical**. A matching device-tree entry, ACPI table, source constant, successful compile or AML disassembly does not establish that the value works on a physical console.
 
+## November 30 source integration
+
+The four-board code through `e8e7323` is now included in this branch. See the
+[four-board integration record](four-board-source-20261130.md) for implemented
+paths, current INF versions, earlier build/model scope and remaining IRQ/wake,
+final-build and hardware checks. The historical sections below retain their
+original dates and revisions; they do not describe fresh testing of this merge.
+No build or test was rerun for this source publication at the owner's request.
+
 ## Current evidence
 
 | Area | Evidence | What it establishes |
@@ -47,4 +56,4 @@ The input, screenshot, PCM, WinX visual, multi-boot menu and read-only custom-en
 
 An earlier host GCC `-fsyntax-only` pass accepted the then-current `SwitchVisuals.c` and `SwitchBootMenu.c`, and an earlier preview SVG parsed with the Windows XML parser. That pass predates the current menu parser/redesign and does **not** verify the current source. No current AArch64 EDK II build or QEMU test was produced for these edits. Installing Clang/LLD was previously attempted, but pacman stopped before installation because the C: package volume lacked disk space. The updated menu mockup has not yet been rendered on Switch hardware.
 
-The [driver gap audit](driver-gap-audit-ja.md) and [multi-boot menu guide](winx-multiboot-ja.md) distinguish source status from physical evidence. In particular, the T214 SD driver has SDR104 host readback but no throughput benchmark; DDR200 active-mode readback is still pending. The Windows GM20B sources do not yet provide game-capable WDDM plus a user-mode API driver.
+The [driver gap audit](driver-gap-audit-ja.md) and [multi-boot menu guide](winx-multiboot-ja.md) distinguish source status from physical evidence. In particular, the T214 SD driver has SDR104 host readback but no throughput benchmark; DDR200 active-mode readback is still pending. The companion Mesa project now supplies the Lite-tested GM20B WDDM/tgd3d/NVK stack; see the current [hardware-status table](../README.md#hardware-status) and its scoped GPU acceptance. This does not qualify this new WinX firmware build.

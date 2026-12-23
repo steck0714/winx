@@ -90,6 +90,7 @@ static NTSTATUS SwPwrOpenTarget(WDFDEVICE Device, LARGE_INTEGER Id, WDFIOTARGET 
         return Status;
     }
     WDF_IO_TARGET_OPEN_PARAMS_INIT_OPEN_BY_NAME(&Open, &Path, GENERIC_READ | GENERIC_WRITE);
+    Open.ShareAccess = FILE_SHARE_READ | FILE_SHARE_WRITE;
     Status = WdfIoTargetOpen(*Target, &Open);
     if (!NT_SUCCESS(Status)) {
         WdfObjectDelete(*Target);

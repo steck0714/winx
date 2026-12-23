@@ -130,7 +130,11 @@ READ_LOCK_STATUS   = TRUE
   INF MdeModulePkg/Universal/Acpi/AcpiTableDxe/AcpiTableDxe.inf
   INF MdeModulePkg/Universal/Acpi/AcpiPlatformDxe/AcpiPlatformDxe.inf
   INF MdeModulePkg/Universal/Acpi/BootGraphicsResourceTableDxe/BootGraphicsResourceTableDxe.inf
+!ifdef SWITCH_JOYCON
+  INF RuleOverride = ACPITABLE NintendoSwitchPkg/AcpiTables/AcpiTablesJoyCon.inf
+!else
   INF RuleOverride = ACPITABLE NintendoSwitchPkg/AcpiTables/AcpiTables.inf
+!endif
 
   # Drivers
   INF NintendoSwitchPkg/Drivers/SidebandButtonDxe/SidebandButtonDxe.inf
@@ -141,6 +145,9 @@ READ_LOCK_STATUS   = TRUE
 !endif
 !ifdef SWITCH_LITE_AUDIO
   INF NintendoSwitchPkg/Drivers/UsbPowerAuditDxe/LiteAudio.inf
+!endif
+!ifdef SWITCH_B01_AUDIO
+  INF NintendoSwitchPkg/Drivers/UsbPowerAuditDxe/B01Audio.inf
 !endif
 !ifdef SWITCH_LITE_PERFORMANCE
   INF NintendoSwitchPkg/Drivers/ClockManagementDxe/t214/LitePerformanceDxe.inf
@@ -156,6 +163,14 @@ READ_LOCK_STATUS   = TRUE
 !endif
   INF NintendoSwitchPkg/Drivers/TouchPanelDxe/TouchPanelDxe.inf
 !ifndef SWITCH_WOA
+!ifdef SWITCH_IOWA_GPU
+  INF NintendoSwitchPkg/Drivers/FanDxe/B01GpuFanPower.inf
+!endif
+!ifdef SWITCH_OLED_GPU
+  INF NintendoSwitchPkg/Drivers/FanDxe/B01GpuFanPower.inf
+!endif
+!ifndef SWITCH_IOWA_GPU
+!ifndef SWITCH_OLED_GPU
 !ifdef SWITCH_FAN_DUTY
 !ifdef SWITCH_LITE_FAN
   INF NintendoSwitchPkg/Drivers/FanDxe/LiteFanPower.inf

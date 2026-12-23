@@ -13,6 +13,7 @@
   Tegra210/clock.c
   ClockManagement.c
   UBootClockManagement.c
+  DockHpd.h
 
 [Packages]
   ArmPkg/ArmPkg.dec
@@ -34,6 +35,7 @@
   PcdLib
   ClockLib
   TimerLib
+  IoLib
 
 [BuildOptions.AARCH64]
   GCC:*_*_*_CC_FLAGS = -Wno-unused-function -Wno-unused-variable

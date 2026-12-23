@@ -1,0 +1,65 @@
+; Iowa/Aula battery class provider; shared SwitchBattery implementation.
+[Version]
+Signature="$WINDOWS NT$"
+Class=Battery
+ClassGuid={72631e54-78a4-11d0-bcf7-00aa00b7b32a}
+Provider=%Mfg%
+CatalogFile=switchb01battery.cat
+DriverVer=11/30/2026,1.0.0.3
+PnpLockdown=1
+[DestinationDirs]
+DefaultDestDir=12
+[SourceDisksNames]
+1=%DiskName%
+[SourceDisksFiles]
+switchb01battery.sys=1
+[Manufacturer]
+%Mfg%=Models,NTarm64
+[Models.NTarm64]
+%Iowa%=IowaInstall,ACPI\SWOA0315
+%Aula%=AulaInstall,ACPI\SWOA0316
+[IowaInstall.NT]
+CopyFiles=CopyDriver
+Include=battery.inf
+Needs=Battery_Inst
+AddReg=IowaPolicy
+[AulaInstall.NT]
+CopyFiles=CopyDriver
+Include=battery.inf
+Needs=Battery_Inst
+AddReg=AulaPolicy
+[IowaPolicy]
+HKR,,PdBoard,0x00010001,2
+[AulaPolicy]
+HKR,,PdBoard,0x00010001,3
+[CopyDriver]
+switchb01battery.sys
+[IowaInstall.NT.HW]
+AddReg=BatterySecurity
+[AulaInstall.NT.HW]
+AddReg=BatterySecurity
+[BatterySecurity]
+; Same bounded charge-limit/telemetry endpoint ACL as accepted Battery15.
+HKR,,Security,,"D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;GRGW;;;IU)"
+[IowaInstall.NT.Services]
+AddService=switchb01battery,0x00000002,BatteryService
+[AulaInstall.NT.Services]
+AddService=switchb01battery,0x00000002,BatteryService
+[BatteryService]
+DisplayName=%Service%
+ServiceType=1
+StartType=3
+ErrorControl=1
+ServiceBinary=%12%\switchb01battery.sys
+[IowaInstall.NT.Wdf]
+KmdfService=switchb01battery,WdfSection
+[AulaInstall.NT.Wdf]
+KmdfService=switchb01battery,WdfSection
+[WdfSection]
+KmdfLibraryVersion=1.15
+[Strings]
+Mfg="SwitchWOA"
+DiskName="SwitchWOA B01 Battery"
+Iowa="Nintendo Switch Iowa Battery"
+Aula="Nintendo Switch OLED Battery"
+Service="Nintendo Switch B01 Battery"

@@ -1,6 +1,9 @@
 #pragma once
 #include <cstdint>
 #include <cstdio>
+typedef wchar_t CHAR16;
+typedef char CHAR8;
+#define ARRAY_SIZE(a) (sizeof(a)/sizeof((a)[0]))
 typedef uint8_t  UINT8;  typedef uint16_t UINT16; typedef uint32_t UINT32; typedef uint64_t UINT64;
 typedef int8_t   INT8;   typedef int16_t  INT16;  typedef int32_t  INT32;  typedef int64_t  INT64;
 typedef uint64_t UINTN;  typedef int64_t  INTN;   typedef bool BOOLEAN;    typedef void VOID;

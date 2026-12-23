@@ -4029,7 +4029,7 @@ STATIC UINTN R390UartEvent (UINT8 *Buf, UINTN Max, UINTN TimeoutMs) {
 #define CAR_CLK_SOURCE_APE   0x6C0U
 
 STATIC BOOLEAN mR395CodecAnswers;
-STATIC BOOLEAN mLiteAudioProfile;
+STATIC BOOLEAN mNxCodecProfile;
 STATIC BOOLEAN mWinXAudioPathReady;
 STATIC BOOLEAN mWinXAudioProtocolInstalled;
 STATIC BOOLEAN mWinXAudioWriteActive;
@@ -4215,12 +4215,12 @@ STATIC BOOLEAN R395CodecSetup (VOID) {
   };
   // Switchroot's NX init_list retains BIAS_CUR3 bit 15 and programs the
   // class-D tuning/bias registers omitted by the generic upstream sequence.
-  STATIC CONST UINT16 LitePrivate[][2] = {
+  STATIC CONST UINT16 NxPrivate[][2] = {
     { 0x1D, 0x0347 }, { 0x3D, 0x3600 }, { 0x12, 0x0AA8 }, { 0x14, 0x8AAA },
     { 0x20, 0x6110 }, { 0x21, 0xE0E0 }, { 0x23, 0x1804 },
   };
-  CONST UINT16 (*Init)[2] = mLiteAudioProfile ? LitePrivate : Private;
-  UINTN InitCount = mLiteAudioProfile ? ARRAY_SIZE (LitePrivate) : ARRAY_SIZE (Private);
+  CONST UINT16 (*Init)[2] = mNxCodecProfile ? NxPrivate : Private;
+  UINTN InitCount = mNxCodecProfile ? ARRAY_SIZE (NxPrivate) : ARRAY_SIZE (Private);
   BOOLEAN Ok = TRUE;
   UINTN Index;
 
@@ -4364,9 +4364,9 @@ STATIC BOOLEAN R395AudioTone (BOOLEAN PlayTone) {
 
   // DAP1 pins to I2S1 (function 0), Tegra drives SCLK, FS and DOUT.
   // Switchroot's Vali pinmux uses no pull/input on the driven DAP1 pins.
-  Pin[PINMUX_DAP1_FS / 4] = mLiteAudioProfile ? 0 : PINMUX_PULL_DOWN_BITS | PINMUX_INPUT_EN_BIT;
-  Pin[PINMUX_DAP1_SCLK / 4] = mLiteAudioProfile ? 0 : PINMUX_PULL_DOWN_BITS | PINMUX_INPUT_EN_BIT;
-  Pin[PINMUX_DAP1_DOUT / 4] = mLiteAudioProfile ? 0 : PINMUX_PULL_DOWN_BITS;
+  Pin[PINMUX_DAP1_FS / 4] = mNxCodecProfile ? 0 : PINMUX_PULL_DOWN_BITS | PINMUX_INPUT_EN_BIT;
+  Pin[PINMUX_DAP1_SCLK / 4] = mNxCodecProfile ? 0 : PINMUX_PULL_DOWN_BITS | PINMUX_INPUT_EN_BIT;
+  Pin[PINMUX_DAP1_DOUT / 4] = mNxCodecProfile ? 0 : PINMUX_PULL_DOWN_BITS;
   Pin[PINMUX_DAP1_DIN / 4] = PINMUX_PULL_DOWN_BITS | PINMUX_TRISTATE_BIT | PINMUX_INPUT_EN_BIT;
   R366GpioSet (GPIO_PB_OFFSET, GPIO_CNF, 0, FALSE);
   R366GpioSet (GPIO_PB_OFFSET, GPIO_CNF, 1, FALSE);
@@ -4574,7 +4574,7 @@ STATIC EFI_STATUS InstallWinXAudioOutputProtocol (VOID) {
 
 // Audio-only entry for the Hekate HDH-001 profile. Reuse the upstream codec,
 // I2S and headphone setup without running the Erista USB/CPU bring-up path.
-EFI_STATUS EFIAPI LiteAudioInitialize (EFI_HANDLE Image, EFI_SYSTEM_TABLE *SystemTable) {
+STATIC EFI_STATUS InitializeB01Audio (VOID) {
   volatile UINT32 *Car = (volatile UINT32 *)CAR_BASE;
   volatile UINT32 *Pmc = (volatile UINT32 *)PMC_BASE;
   UINT32 Power = 1U << PMC_PG_APE_BIT;
@@ -4582,7 +4582,7 @@ EFI_STATUS EFIAPI LiteAudioInitialize (EFI_HANDLE Image, EFI_SYSTEM_TABLE *Syste
   EFI_STATUS PadStatus;
 
   if ((MmioRead32 (0x70000804) & 0xFFF0) != 0x2120) return EFI_UNSUPPORTED;
-  mLiteAudioProfile = TRUE;
+  mNxCodecProfile = TRUE;
   PadStatus = LiteAudioPreparePads ();
   if (EFI_ERROR (PadStatus)) return PadStatus;
   // Follow the Hekate PMC power-up sequence. The Erista MBIST workaround is
@@ -4615,6 +4615,24 @@ EFI_STATUS EFIAPI LiteAudioInitialize (EFI_HANDLE Image, EFI_SYSTEM_TABLE *Syste
   if (!R395AudioTone (FALSE)) return EFI_DEVICE_ERROR;
   return InstallWinXAudioOutputProtocol ();
 }
+
+EFI_STATUS EFIAPI LiteAudioInitialize (EFI_HANDLE Image, EFI_SYSTEM_TABLE *SystemTable) {
+  (VOID)Image; (VOID)SystemTable;
+  return InitializeB01Audio ();
+}
+
+#ifdef SWITCH_B01_AUDIO
+#include "../../Platforms/Switch/SwitchBoardDetect.h"
+EFI_STATUS EFIAPI B01AudioInitialize (EFI_HANDLE Image, EFI_SYSTEM_TABLE *SystemTable) {
+  WINX_SWITCH_BOARD Board = WinxSwitchDetectBoard ().Board;
+  (VOID)Image; (VOID)SystemTable;
+  if (!WinxSwitchBuildMatchesBoard (Board) ||
+      (Board != WinxSwitchBoardIowa && Board != WinxSwitchBoardAula)) return EFI_UNSUPPORTED;
+  if ((MmioRead32 (CAR_BASE + 0x50) >> 28) != 5) return EFI_UNSUPPORTED;
+  // These boards share NX codec setup, I2S pins and 1.8 V pads in fixed Switchroot DTS.
+  return InitializeB01Audio ();
+}
+#endif
 
 STATIC BOOLEAN R390BluetoothPowerOn (VOID) {
   volatile UINT32 *Pin = (volatile UINT32 *)PINMUX_BASE;

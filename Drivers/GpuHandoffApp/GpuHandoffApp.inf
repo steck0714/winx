@@ -1,7 +1,7 @@
 ## @file
 #  GpuHandoff.efi - UEFI Shell tool that checks / restores the GM20B hand-off state.
 #  Shell app only (not in the FDF): built when SWITCH_ERISTA_GPU / SWITCH_LITE_GPU / SWITCH_OLED_GPU
-#  is set; copy GpuHandoff.efi from the build output to the SD card, like XusbInit.efi.
+#  is set, or for read-only Iowa inventory; copy GpuHandoff.efi from the build output to the SD card, like XusbInit.efi.
 #  Shares Library/PlatformBootManagerLib/GpuHandoff.h with the boot manager. Not a BL33 / firmware image.
 #
 #  SPDX-License-Identifier: GPL-2.0-only
@@ -21,6 +21,7 @@
 
 [Packages]
   MdePkg/MdePkg.dec
+  NintendoSwitchPkg/NintendoSwitch.dec
 
 [LibraryClasses]
   UefiApplicationEntryPoint
@@ -29,6 +30,7 @@
   BaseLib
   BaseMemoryLib
   IoLib
+  I2cLib
 
 [Protocols]
   gEfiShellParametersProtocolGuid

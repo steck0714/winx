@@ -7,33 +7,23 @@
 #define SHARED_TWO_BYTE_INDICES 0x00100000u
 #define SHARED_HOST_READY 0x10000000u
 
-NTSTATUS SwifiSharedCreateBuffer(WDFDMAENABLER Dma, SIZE_T Length, SWIFI_SHARED_BUFFER *Buffer)
+NTSTATUS SwifiSharedCreateBuffer(SWIFI_DMA_OWNER *Dma, SIZE_T Length, SWIFI_SHARED_BUFFER *Buffer)
 {
-    WDF_COMMON_BUFFER_CONFIG Config;
     NTSTATUS Status;
     if (!Buffer || Buffer->Handle || !Length) return STATUS_INVALID_PARAMETER;
-    WDF_COMMON_BUFFER_CONFIG_INIT(&Config, 63);
-    Status = WdfCommonBufferCreateWithConfig(Dma, Length, &Config,
-        WDF_NO_OBJECT_ATTRIBUTES, &Buffer->Handle);
+    Status = SwifiDmaAllocate(Dma, Length, &Buffer->Handle);
     if (!NT_SUCCESS(Status))
         return Status;
-    Buffer->Memory = WdfCommonBufferGetAlignedVirtualAddress(Buffer->Handle);
-    Buffer->Logical = WdfCommonBufferGetAlignedLogicalAddress(Buffer->Handle);
+    Buffer->Memory = Buffer->Handle->Memory;
+    Buffer->Logical = Buffer->Handle->Logical;
     Buffer->Length = Length;
-    if (Buffer->Logical.QuadPart < 0 ||
-        (ULONGLONG)Buffer->Logical.QuadPart > MAXULONG ||
-        Length - 1 > MAXULONG - (ULONGLONG)Buffer->Logical.QuadPart) {
-        SwifiSharedDeleteBuffer(Buffer);
-        return STATUS_CONFLICTING_ADDRESSES;
-    }
-    RtlZeroMemory(Buffer->Memory, Length);
     return STATUS_SUCCESS;
 }
 
 VOID SwifiSharedDeleteBuffer(SWIFI_SHARED_BUFFER *Buffer)
 {
     if (Buffer->Handle)
-        WdfObjectDelete(Buffer->Handle);
+        SwifiDmaFreeAfterStop(Buffer->Handle);
     RtlZeroMemory(Buffer, sizeof(*Buffer));
 }
 
@@ -66,7 +56,7 @@ static NTSTATUS PublishAddress(SWIFI_CHIP *Chip, ULONG Target, ULONGLONG Logical
         STATUS_SUCCESS : STATUS_DEVICE_PROTOCOL_ERROR;
 }
 
-NTSTATUS SwifiSharedPrepare(SWIFI_SHARED *S, SWIFI_CHIP *C, WDFDMAENABLER Dma)
+NTSTATUS SwifiSharedPrepare(SWIFI_SHARED *S, SWIFI_CHIP *C, SWIFI_DMA_OWNER *Dma)
 {
     static const USHORT Depth[5] = {64, 512, 64, 1024, 512};
     static const USHORT Size[5] = {40, 32, 24, 16, 32};

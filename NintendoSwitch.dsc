@@ -36,7 +36,13 @@
   DEFINE LITE_BOOT_SD_FLAGS    =
   DEFINE LITE_XUSB_FLAGS        =
   DEFINE LITE_GPU_FLAGS         =
+  DEFINE IOWA_GPU_FLAGS         =
   DEFINE GPU_HANDOFF_FLAGS      =
+  DEFINE B01_USB_FLAGS         =
+  DEFINE B01_AUDIO_FLAGS       =
+  DEFINE DOCK_DISPLAY_FLAGS     =
+  DEFINE JOYCON_FLAGS           =
+  DEFINE GPU_DISPLAY_FLAGS      =
   DEFINE SWITCH_BOARD_FLAGS    =
 !ifdef SWITCH_BOARD_ERISTA
   DEFINE SWITCH_BOARD_FLAGS    = -DSWITCH_BOARD_ERISTA=1 -DSWITCH_BOARD_ICOSA=1
@@ -94,6 +100,9 @@
   DEFINE LITE_GPU_IRQ_FLAGS = -DSWITCH_LITE_GPU_IRQ=1
 !endif
 !ifdef SWITCH_ERISTA_GPU
+  !ifndef SWITCH_WOA
+    !error "SWITCH_ERISTA_GPU requires SWITCH_WOA for the I2C5/SwitchFan power provider"
+  !endif
   !ifndef SWITCH_BOARD_ERISTA
     !error "SWITCH_ERISTA_GPU requires the T210/Icosa board profile"
   !endif
@@ -105,7 +114,29 @@
   !endif
   DEFINE GPU_HANDOFF_FLAGS = -DSWITCH_ERISTA_GPU=1
 !endif
+!ifdef SWITCH_IOWA_GPU
+  !ifdef SWITCH_WOA
+    !error "Iowa/Aula GPU profiles use their dedicated SwitchFan/SPB devices"
+  !endif
+  !ifndef SWITCH_FAN_DUTY
+    !error "Iowa/Aula GPU profiles require an explicit startup fan duty"
+  !endif
+  !ifndef SWITCH_BOARD_MARIKO
+    !error "SWITCH_IOWA_GPU requires the Iowa board profile"
+  !endif
+  !ifndef SWITCH_HEKATE
+    !error "SWITCH_IOWA_GPU requires the Hekate boot chain"
+  !endif
+  DEFINE IOWA_GPU_FLAGS = -DSWITCH_IOWA_GPU=1
+  DEFINE GPU_HANDOFF_FLAGS = -DSWITCH_IOWA_GPU=1
+!endif
 !ifdef SWITCH_OLED_GPU
+  !ifdef SWITCH_WOA
+    !error "Iowa/Aula GPU profiles use their dedicated SwitchFan/SPB devices"
+  !endif
+  !ifndef SWITCH_FAN_DUTY
+    !error "Iowa/Aula GPU profiles require an explicit startup fan duty"
+  !endif
   !ifndef SWITCH_BOARD_OLED
     !error "SWITCH_OLED_GPU requires the T214/Aula (OLED) board profile"
   !endif
@@ -116,6 +147,56 @@
     !error "Select only one of SWITCH_LITE_GPU and SWITCH_OLED_GPU"
   !endif
   DEFINE GPU_HANDOFF_FLAGS = -DSWITCH_OLED_GPU=1
+!endif
+!ifdef SWITCH_B01_USB
+  !ifndef SWITCH_IOWA_GPU
+    !ifndef SWITCH_OLED_GPU
+      !error "SWITCH_B01_USB requires the actual Iowa/Aula I2C and GPU profile"
+    !endif
+  !endif
+  !ifdef SWITCH_ACPI_EHCI
+    !error "Only XUSB may own the selected B01 USB-C port"
+  !endif
+  DEFINE SWITCH_ACPI_XHCI = 1
+  DEFINE B01_USB_FLAGS = -DSWITCH_B01_USB=1
+!endif
+!ifdef SWITCH_B01_AUDIO
+  !ifndef SWITCH_IOWA_GPU
+    !ifndef SWITCH_OLED_GPU
+      !error "SWITCH_B01_AUDIO requires the actual Iowa/Aula GPU and I2C profile"
+    !endif
+  !endif
+  DEFINE B01_AUDIO_FLAGS = -DSWITCH_B01_AUDIO=1
+!endif
+!ifdef SWITCH_ERISTA_DISPLAY
+  !ifndef SWITCH_ERISTA_GPU
+    !error "SWITCH_ERISTA_DISPLAY requires the Icosa GPU and power profile"
+  !endif
+  DEFINE GPU_DISPLAY_FLAGS = -DSWITCH_ERISTA_DISPLAY=1
+!endif
+!ifdef SWITCH_IOWA_DISPLAY
+  !ifndef SWITCH_IOWA_GPU
+    !error "SWITCH_IOWA_DISPLAY requires the Iowa GPU and power profile"
+  !endif
+  DEFINE GPU_DISPLAY_FLAGS = -DSWITCH_IOWA_DISPLAY=1
+!endif
+!ifdef SWITCH_DOCK_DISPLAY
+  !ifdef SWITCH_LITE_SYSTEM
+    !error "Hoag has no dock DisplayPort route"
+  !endif
+  !ifndef SWITCH_ERISTA_DISPLAY
+    !ifndef SWITCH_IOWA_DISPLAY
+      !ifndef SWITCH_OLED_GPU
+        !error "Dock display requires an actual Icosa/Iowa/Aula display profile"
+      !endif
+    !endif
+  !endif
+  !ifndef SWITCH_ERISTA_DISPLAY
+    !ifndef SWITCH_B01_USB
+      !error "Iowa/Aula dock display requires the BM92/SPB USB profile"
+    !endif
+  !endif
+  DEFINE DOCK_DISPLAY_FLAGS = -DSWITCH_DOCK_DISPLAY=1
 !endif
 !ifdef SWITCH_LITE_XUSB
   !ifndef SWITCH_WIFI_RUNTIME
@@ -129,6 +210,31 @@
   !endif
   DEFINE SWITCH_ACPI_XHCI = 1
   DEFINE LITE_XUSB_FLAGS = -DSWITCH_LITE_XUSB=1
+!endif
+!ifdef SWITCH_JOYCON
+  !ifndef SWITCH_HEKATE
+    !error "Detachable Joy-Con requires the Hekate rail handoff"
+  !endif
+  !ifdef SWITCH_LITE_TOUCH
+    !error "Hoag uses its own SIO driver, not detachable Joy-Con"
+  !endif
+  !ifdef SWITCH_LITE_SIO
+    !error "SIO and detachable Joy-Con cannot share UART-C"
+  !endif
+  !ifdef SWITCH_SERIAL_8250
+    !error "UART-B debug serial and Joy-Con cannot own the same port"
+  !endif
+  !ifndef SWITCH_ERISTA_GPU
+    !ifndef SWITCH_IOWA_GPU
+      !ifndef SWITCH_OLED_GPU
+        !error "Joy-Con requires an actual Icosa/Iowa/Aula board profile"
+      !endif
+    !endif
+  !endif
+  !ifndef SWITCH_FAN_DUTY
+    !error "Joy-Con requires existing FanDxe to prepare the shared battery 5V supply"
+  !endif
+  DEFINE JOYCON_FLAGS = -DSWITCH_JOYCON=1
 !endif
   DEFINE LITE_SIO_FLAGS         =
 !ifdef SWITCH_LITE_SIO
@@ -273,7 +379,7 @@
 [BuildOptions.common]
 !ifdef SWITCH_HEKATE
   # Boot chain: hekate (L4T launcher) -> BL31 -> bl33.bin (stub + this FD).
-  GCC:*_*_AARCH64_CC_FLAGS = -std=gnu11 -Wno-unused-variable -DSWITCH_BOOT_CHAIN_HEKATE=1 $(SWITCH_BOARD_FLAGS) $(EXCFB_FLAGS) $(LITE_GPU_FLAGS) $(GPU_HANDOFF_FLAGS) $(LITE_TOUCH_FLAGS) $(LITE_FAN_FLAGS) $(LITE_PERFORMANCE_FLAGS) $(WIFI_RUNTIME_FLAGS) $(WIFI_ERISTA_FLAGS) $(LITE_XUSB_FLAGS) $(LITE_BOOT_SD_FLAGS)
+  GCC:*_*_AARCH64_CC_FLAGS = -std=gnu11 -Wno-unused-variable -DSWITCH_BOOT_CHAIN_HEKATE=1 $(SWITCH_BOARD_FLAGS) $(EXCFB_FLAGS) $(LITE_GPU_FLAGS) $(GPU_HANDOFF_FLAGS) $(B01_USB_FLAGS) $(LITE_TOUCH_FLAGS) $(LITE_FAN_FLAGS) $(LITE_PERFORMANCE_FLAGS) $(WIFI_RUNTIME_FLAGS) $(WIFI_ERISTA_FLAGS) $(LITE_XUSB_FLAGS) $(LITE_BOOT_SD_FLAGS)
 !else
   GCC:*_*_AARCH64_CC_FLAGS = -Wno-unused-variable $(EXCFB_FLAGS)
 !endif
@@ -324,7 +430,7 @@
 !else
   DEFINE ACPI_ASL_SWOA           =
 !endif
-  GCC:*_*_AARCH64_ASLPP_FLAGS = $(SWITCH_BOARD_FLAGS) $(LITE_GPU_FLAGS) $(GPU_HANDOFF_FLAGS) $(LITE_GPU_IRQ_FLAGS) $(LITE_XUSB_FLAGS) $(LITE_SIO_FLAGS) $(WIFI_RUNTIME_FLAGS) $(WIFI_ERISTA_FLAGS) $(LITE_BOOT_SD_FLAGS) $(LITE_BACKLIGHT_FLAGS) $(LITE_BLUETOOTH_FLAGS) $(LITE_AUDIO_FLAGS) $(LITE_DISPLAY_FLAGS) $(LITE_SYSTEM_FLAGS) $(LITE_PERFORMANCE_FLAGS) $(LITE_FAN_FLAGS) $(LITE_POWER_FLAGS) $(LITE_POWER_IRQ_FLAGS) $(LITE_TOUCH_FLAGS) $(ACPI_ASL_SDNV) $(ACPI_ASL_SWOA) $(ACPI_ASL_EMMC) $(ACPI_ASL_XHCI) $(ACPI_ASL_EHCI) $(ACPI_ASL_EHCI_TXFILL)
+  GCC:*_*_AARCH64_ASLPP_FLAGS = $(IOWA_GPU_FLAGS) $(SWITCH_BOARD_FLAGS) $(LITE_GPU_FLAGS) $(GPU_HANDOFF_FLAGS) $(GPU_DISPLAY_FLAGS) $(DOCK_DISPLAY_FLAGS) $(JOYCON_FLAGS) $(B01_AUDIO_FLAGS) $(B01_USB_FLAGS) $(LITE_GPU_IRQ_FLAGS) $(LITE_XUSB_FLAGS) $(LITE_SIO_FLAGS) $(WIFI_RUNTIME_FLAGS) $(WIFI_ERISTA_FLAGS) $(LITE_BOOT_SD_FLAGS) $(LITE_BACKLIGHT_FLAGS) $(LITE_BLUETOOTH_FLAGS) $(LITE_AUDIO_FLAGS) $(LITE_DISPLAY_FLAGS) $(LITE_SYSTEM_FLAGS) $(LITE_PERFORMANCE_FLAGS) $(LITE_FAN_FLAGS) $(LITE_POWER_FLAGS) $(LITE_POWER_IRQ_FLAGS) $(LITE_TOUCH_FLAGS) $(ACPI_ASL_SDNV) $(ACPI_ASL_SWOA) $(ACPI_ASL_EMMC) $(ACPI_ASL_XHCI) $(ACPI_ASL_EHCI) $(ACPI_ASL_EHCI_TXFILL)
 
 ################################################################################
 #
@@ -723,11 +829,18 @@
   MdeModulePkg/Universal/Acpi/AcpiTableDxe/AcpiTableDxe.inf
   MdeModulePkg/Universal/Acpi/AcpiPlatformDxe/AcpiPlatformDxe.inf
   MdeModulePkg/Universal/Acpi/BootGraphicsResourceTableDxe/BootGraphicsResourceTableDxe.inf
+!ifdef SWITCH_JOYCON
+  NintendoSwitchPkg/AcpiTables/AcpiTablesJoyCon.inf
+!else
   NintendoSwitchPkg/AcpiTables/AcpiTables.inf
+!endif
 
   # Drivers
   NintendoSwitchPkg/Drivers/SidebandButtonDxe/SidebandButtonDxe.inf
-  NintendoSwitchPkg/Drivers/ClockManagementDxe/ClockManagementDxe.inf
+  NintendoSwitchPkg/Drivers/ClockManagementDxe/ClockManagementDxe.inf {
+    <BuildOptions>
+      GCC:*_*_AARCH64_CC_FLAGS = $(DOCK_DISPLAY_FLAGS)
+  }
   NintendoSwitchPkg/Drivers/PmicDxe/PmicDxe.inf
 !ifdef SWITCH_LITE_BLUETOOTH
   NintendoSwitchPkg/Drivers/UsbPowerAuditDxe/LiteBluetooth.inf
@@ -735,8 +848,14 @@
 !ifdef SWITCH_LITE_XUSB
   NintendoSwitchPkg/Drivers/UsbPowerAuditDxe/LiteUsbPrepare.inf
 !endif
+!ifdef SWITCH_B01_USB
+  NintendoSwitchPkg/Drivers/UsbPowerAuditDxe/B01UsbPrepare.inf
+!endif
 !ifdef SWITCH_LITE_AUDIO
   NintendoSwitchPkg/Drivers/UsbPowerAuditDxe/LiteAudio.inf
+!endif
+!ifdef SWITCH_B01_AUDIO
+  NintendoSwitchPkg/Drivers/UsbPowerAuditDxe/B01Audio.inf
 !endif
 !ifdef SWITCH_LITE_PERFORMANCE
   NintendoSwitchPkg/Drivers/ClockManagementDxe/t214/LitePerformanceDxe.inf
@@ -755,11 +874,21 @@
   NintendoSwitchPkg/Drivers/PinMuxDxe/PinMuxDxe.inf
   NintendoSwitchPkg/Drivers/TouchPanelDxe/TouchPanelDxe.inf
 !ifndef SWITCH_WOA
+!ifdef SWITCH_IOWA_GPU
+  NintendoSwitchPkg/Drivers/FanDxe/B01GpuFanPower.inf
+!endif
+!ifdef SWITCH_OLED_GPU
+  NintendoSwitchPkg/Drivers/FanDxe/B01GpuFanPower.inf
+!endif
+!ifndef SWITCH_IOWA_GPU
+!ifndef SWITCH_OLED_GPU
 !ifdef SWITCH_FAN_DUTY
 !ifdef SWITCH_LITE_FAN
   NintendoSwitchPkg/Drivers/FanDxe/LiteFanPower.inf
 !else
   NintendoSwitchPkg/Drivers/FanDxe/FanDxe.inf
+!endif
+!endif
 !endif
 !endif
   NintendoSwitchPkg/Drivers/EhciPciEmulationDxe/PciEmulation.inf
@@ -896,6 +1025,12 @@
     <PcdsFixedAtBuild>
       gEfiShellPkgTokenSpaceGuid.PcdShellLibAutoInitialize|FALSE
   }
+!endif
+!ifdef SWITCH_BOARD_MARIKO
+  !ifdef SWITCH_HEKATE
+    # The Hekate build supplies the Iowa board selector to the shell app.
+    NintendoSwitchPkg/Drivers/GpuHandoffApp/GpuHandoffApp.inf
+  !endif
 !endif
 !ifdef SWITCH_ERISTA_GPU
   # GM20B hand-off check/restore tool for the UEFI Shell (not in the FDF; copy GpuHandoff.efi to the SD card).

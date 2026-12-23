@@ -54,9 +54,13 @@
 #include <Foundation/Types.h>
 #include <Device/T210.h>
 #include <Library/GpioLib.h>
-#ifdef SWITCH_LITE_FAN
+#if defined(SWITCH_LITE_FAN) || defined(SWITCH_B01_GPU_FAN)
 #include <Library/ClockLib.h>
 #include <Library/I2cLib.h>
+#endif
+
+#ifdef SWITCH_B01_GPU_FAN
+#include "../../Platforms/Switch/SwitchBoardDetect.h"
 #endif
 
 // ---- registers (hekate bdk/soc/t210.h, pinmux.h, pmc_t210.h, clock.h) ---------------------
@@ -211,7 +215,7 @@ FanDxeInitialize (
   }
 
   HidRev = APB_MISC (APB_MISC_GP_HIDREV);
-#ifdef SWITCH_LITE_FAN
+#if defined(SWITCH_LITE_FAN) || defined(SWITCH_B01_GPU_FAN)
   if ((HidRev & 0xFFF0) != 0x2120) {
     return EFI_UNSUPPORTED;
   }
@@ -222,9 +226,14 @@ FanDxeInitialize (
   }
 #endif
 
+#ifdef SWITCH_B01_GPU_FAN
+  WINX_SWITCH_BOARD_INFO Board = WinxSwitchDetectBoard ();
+  if ((Board.Board != WinxSwitchBoardIowa && Board.Board != WinxSwitchBoardAula) ||
+      !WinxSwitchBuildMatchesBoard (Board.Board)) return EFI_UNSUPPORTED;
+#endif
   FanApplyDuty (Duty);
 
-#ifdef SWITCH_LITE_FAN
+#if defined(SWITCH_LITE_FAN) || defined(SWITCH_B01_GPU_FAN)
   // Hekate uses the same PA5 supply and inverted PWM1 on Hoag. I2C1
   // supplies the TMP451; switchfan.sys configures its Mariko offset.
   clock_enable_i2c (I2C_1);

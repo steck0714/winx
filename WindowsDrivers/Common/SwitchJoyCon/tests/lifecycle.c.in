@@ -1,0 +1,270 @@
+#include <assert.h>
+#include <stdint.h>
+#include <stdlib.h>
+#include <stdio.h>
+#include <string.h>
+#include "joycon_protocol.h"
+typedef uint8_t UCHAR,BOOLEAN,*PUCHAR;
+typedef uint16_t USHORT;
+typedef int16_t SHORT;
+typedef uint32_t ULONG;
+typedef uint64_t ULONGLONG;
+typedef int32_t NTSTATUS,LONG;
+typedef void VOID,*PVOID;
+typedef void *WDFDEVICE,*WDFTIMER,*WDFINTERRUPT,*WDFIOTARGET,*VHFHANDLE;
+typedef int KIRQL,KSPIN_LOCK,WDF_POWER_DEVICE_STATE;
+typedef union {int64_t QuadPart;struct {uint32_t LowPart;int32_t HighPart;};} LARGE_INTEGER;
+typedef struct {int Type;unsigned Flags;union {
+    struct {LARGE_INTEGER Start;ULONG Length;} Memory;
+    struct {ULONG Vector;} Interrupt;
+    struct {int Class,Type;ULONG IdLowPart,IdHighPart;} Connection;
+}u;} CM_PARTIAL_RESOURCE_DESCRIPTOR,*PCM_PARTIAL_RESOURCE_DESCRIPTOR;
+typedef struct {unsigned Count;CM_PARTIAL_RESOURCE_DESCRIPTOR R[12];} RESOURCES,*WDFCMRESLIST;
+typedef struct {UCHAR reportId;PUCHAR reportBuffer;ULONG reportBufferLen;} HID_XFER_PACKET;
+typedef int VHF_CONFIG;
+typedef size_t ULONG_PTR;
+typedef struct {void *p;size_t n;} WDF_MEMORY_DESCRIPTOR;
+typedef struct {int timeout;} WDF_REQUEST_SEND_OPTIONS;
+#define WDF_MEMORY_DESCRIPTOR_INIT_BUFFER(d,p,n) (*(d)=(WDF_MEMORY_DESCRIPTOR){(p),(n)})
+#define WDF_REQUEST_SEND_OPTIONS_INIT(o,f) ((o)->timeout=0)
+#define WDF_REQUEST_SEND_OPTIONS_SET_TIMEOUT(o,t) ((o)->timeout=(t))
+#define WDF_REQUEST_SEND_OPTION_TIMEOUT 1
+#define IOCTL_GPIO_WRITE_PINS 1
+#define IOCTL_GPIO_READ_PINS 2
+#define STATUS_DEVICE_NOT_READY -7
+#define STATUS_DEVICE_HARDWARE_ERROR -8
+#define VHF_CONFIG_INIT(c,d,n,p) do{*(c)=1;(void)(d);(void)(n);(void)(p);}while(0)
+#define C_ASSERT(x) _Static_assert(x,#x)
+#define WDF_DECLARE_CONTEXT_TYPE_WITH_NAME(t,n) static t *n(void *p){return p;}
+#define TRUE 1
+#define FALSE 0
+#define MAXULONG UINT32_MAX
+#define NT_SUCCESS(x) ((x)>=0)
+#define STATUS_SUCCESS 0
+#define STATUS_DEVICE_CONFIGURATION_ERROR -1
+#define STATUS_INSUFFICIENT_RESOURCES -2
+#define STATUS_DEVICE_BUSY -3
+#define STATUS_IO_TIMEOUT -4
+#define STATUS_DEVICE_DATA_ERROR -5
+#define STATUS_DATA_OVERRUN -6
+#define PAGE_READWRITE 1
+#define PAGE_NOCACHE 2
+#define CM_RESOURCE_INTERRUPT_LATCHED 1
+#define CM_RESOURCE_CONNECTION_CLASS_GPIO 1
+#define CM_RESOURCE_CONNECTION_TYPE_GPIO_IO 2
+#define CmResourceTypeMemory 1
+#define CmResourceTypeInterrupt 2
+#define CmResourceTypeConnection 3
+#define RtlCopyMemory memcpy
+#define RtlZeroMemory(p,n) memset(p,0,n)
+#define RtlEqualMemory(a,b,n) (memcmp(a,b,n)==0)
+#define min(a,b) ((a)<(b)?(a):(b))
+#define UNREFERENCED_PARAMETER(p) (void)(p)
+#define WDF_REL_TIMEOUT_IN_MS(n) (n)
+#define KernelMode 0
+@TYPES@
+
+static JC_DEVICE device;
+static JC_INTERRUPT irq[2];
+static ULONG regs[2][16];
+static struct {JC_PORT *P;unsigned Pin;int Live;} pins[2][3];
+static unsigned checks,steps,fail_at,after,registers_read,registers_written,map_count,unmaps;
+static int clocked[2],claimed,charging[2],tx_input[2],timer_stopped,vhf_live,fail_report;
+static unsigned report_count,board_id;
+static ULONGLONG time_ms;
+static PAD_REPORT report;
+static int injected(void){return ++steps==fail_at;}
+#define CHECK(x) do {++checks;assert(x);}while(0)
+static NTSTATUS Board(JC_DEVICE *D,ULONG Op,ULONG *Value)
+{
+    assert(D==&device);int fail=injected();time_ms+=3;
+    if(fail&&!after)return STATUS_IO_TIMEOUT;
+    if(Op==2){assert(Value);*Value=board_id;}
+    else if(Op==1){claimed=1;clocked[0]=clocked[1]=1;}
+    else if(Op==0){claimed=0;clocked[0]=clocked[1]=0;}
+    else if(Op>=0x30&&Op<=0x33){clocked[Op&1]=1;}
+    else if(Op==0x10||Op==0x11)tx_input[Op&1]=1;
+    else if(Op==0x20||Op==0x21){assert(!D->Port[Op&1].Gpio[TxPin]);tx_input[Op&1]=0;}
+    else abort();
+    return fail?STATUS_IO_TIMEOUT:STATUS_SUCCESS;
+}
+static NTSTATUS OpenPin(JC_PORT *P,unsigned Pin)
+{
+    int fail=injected();if(fail)return STATUS_IO_TIMEOUT;
+    assert(!P->Gpio[Pin]);pins[P->Index][Pin].Live=1;
+    P->Gpio[Pin]=&pins[P->Index][Pin];return STATUS_SUCCESS;
+}
+static VOID ClosePin(JC_PORT *P,unsigned Pin)
+{
+    if(!P->Gpio[Pin])return;
+    pins[P->Index][Pin].Live=0;P->Gpio[Pin]=NULL;
+    if(Pin==ChargePin)charging[P->Index]=0; // Actual driver releases OE, pad has pull-down.
+}
+static int bad_echo,short_io;
+static NTSTATUS WdfIoTargetSendIoctlSynchronously(WDFIOTARGET Target,void *Request,ULONG Ioctl,
+    WDF_MEMORY_DESCRIPTOR *In,WDF_MEMORY_DESCRIPTOR *Out,WDF_REQUEST_SEND_OPTIONS *Options,ULONG_PTR *Bytes)
+{
+    (void)Request;JC_PORT *P=NULL;unsigned Pin=0;
+    for(unsigned i=0;i<2;++i)for(unsigned j=0;j<3;++j)if(Target==&pins[i][j]){P=&device.Port[i];Pin=j;}
+    assert(P&&Options->timeout==30&&Out&&Out->n==1);
+    UCHAR *Value=Out->p;
+    if(Pin==ChargePin){assert(Ioctl==IOCTL_GPIO_WRITE_PINS&&In&&In->n==1);*Value=*(UCHAR*)In->p;}
+    else assert(Ioctl==IOCTL_GPIO_READ_PINS&&!In);
+    *Bytes=short_io?0:1;
+    assert(P->Gpio[Pin]);int fail=injected();time_ms+=2;
+    if(fail&&!after)return STATUS_IO_TIMEOUT;
+    if(Pin==ChargePin)charging[P->Index]=*Value;
+    else *Value=0; // Attached, active-low. Never used as a live UART test.
+    if(bad_echo)*Value^=1;
+    return fail?STATUS_IO_TIMEOUT:STATUS_SUCCESS;
+}
+static VOID Trace(JC_DEVICE *D){assert(D==&device);}
+static ULONG read_register(volatile ULONG *address)
+{
+    for(unsigned i=0;i<2;++i)if(address>=regs[i]&&address<regs[i]+16){
+        assert(clocked[i]);++registers_read;
+        if(address==regs[i]+Fifo)return 1; // No hardware RX pending in this model.
+        return *address;
+    }
+    abort();
+}
+static VOID write_register(volatile ULONG *address,ULONG value)
+{
+    for(unsigned i=0;i<2;++i)if(address>=regs[i]&&address<regs[i]+16){
+        assert(clocked[i]);++registers_written;*address=value;return;
+    }
+    abort();
+}
+#define READ_REGISTER_ULONG read_register
+#define WRITE_REGISTER_ULONG write_register
+static ULONGLONG KeQueryInterruptTime(void){return time_ms*10000;}
+static VOID KeStallExecutionProcessor(unsigned us){(void)us;}
+static VOID KeDelayExecutionThread(int m,BOOLEAN a,LARGE_INTEGER *d){(void)m;(void)a;assert(d->QuadPart==-10000);++time_ms;}
+static VOID WdfInterruptAcquireLock(WDFINTERRUPT i){assert(i);}
+static VOID WdfInterruptReleaseLock(WDFINTERRUPT i){assert(i);}
+static VOID KeAcquireSpinLock(KSPIN_LOCK *l,KIRQL *i){assert(!*l);*l=1;*i=0;}
+static VOID KeReleaseSpinLock(KSPIN_LOCK *l,KIRQL i){(void)i;assert(*l);*l=0;}
+static VOID WdfTimerStart(WDFTIMER t,int n){assert(t&&n>0);timer_stopped=0;}
+static VOID WdfTimerStop(WDFTIMER t,BOOLEAN wait){assert(t&&wait);timer_stopped=1;}
+static VOID *WdfDeviceWdmGetDeviceObject(WDFDEVICE d){return d;}
+static NTSTATUS VhfCreate(VHF_CONFIG *c,VHFHANDLE *v){(void)c;if(injected())return STATUS_IO_TIMEOUT;vhf_live=1;*v=&vhf_live;return 0;}
+static NTSTATUS VhfStart(VHFHANDLE v){assert(v);return injected()?STATUS_IO_TIMEOUT:0;}
+static VOID VhfDelete(VHFHANDLE v,BOOLEAN wait){assert(v&&wait);vhf_live=0;}
+static NTSTATUS VhfReadReportSubmit(VHFHANDLE v,HID_XFER_PACKET *x){
+    assert(v&&x->reportId==1&&x->reportBufferLen==sizeof(report));
+    if(fail_report)return STATUS_IO_TIMEOUT;
+    memcpy(&report,x->reportBuffer,sizeof(report));++report_count;return 0;
+}
+static ULONG WdfCmResourceListGetCount(WDFCMRESLIST r){return r->Count;}
+static PCM_PARTIAL_RESOURCE_DESCRIPTOR WdfCmResourceListGetDescriptor(WDFCMRESLIST r,ULONG i){return i<r->Count?&r->R[i]:NULL;}
+static VOID *MmMapIoSpaceEx(LARGE_INTEGER a,ULONG n,ULONG f){
+    assert(n==0x40&&f==3);if(injected())return NULL;++map_count;
+    assert(a.QuadPart==0x70006200||a.QuadPart==0x70006040);
+    return regs[a.QuadPart==0x70006200?0:1];
+}
+static VOID MmUnmapIoSpace(PVOID p,ULONG n){assert(n==0x40&&(p==regs[0]||p==regs[1]));assert(map_count);--map_count;++unmaps;}
+static UCHAR InputDescriptor[]={1};
+static NTSTATUS Release(WDFDEVICE Device,WDFCMRESLIST Translated);
+@FUNCTIONS@
+static NTSTATUS shutdown(WDFDEVICE D,WDFCMRESLIST R)
+{NTSTATUS s=Stop(D,0);if(!NT_SUCCESS(s))return s;s=ExitD0(D,0);NTSTATUS release=Release(D,R);return NT_SUCCESS(s)?release:s;}
+
+static VOID setup(void)
+{
+    memset(&device,0,sizeof(device));memset(regs,0,sizeof(regs));memset(pins,0,sizeof(pins));
+    memset(charging,0,sizeof(charging));memset(clocked,0,sizeof(clocked));memset(tx_input,0,sizeof(tx_input));
+    device.Device=&device;device.Timer=&device.Timer;board_id=0x4A430002;steps=fail_at=after=0;
+    registers_read=registers_written=map_count=unmaps=0;claimed=vhf_live=timer_stopped=0;
+    fail_report=bad_echo=short_io=0;report_count=0;time_ms=100;
+    for(unsigned i=0;i<2;++i){JC_PORT *p=&device.Port[i];p->Device=&device;p->Index=i;
+        irq[i].Port=p;p->Interrupt=&irq[i];regs[i][Lsr]=0x60;
+        for(unsigned j=0;j<3;++j){pins[i][j].P=p;pins[i][j].Pin=j;}}
+}
+static RESOURCES resources(void)
+{
+    RESOURCES r={.Count=10};
+    for(unsigned i=0;i<2;++i){
+        r.R[i*2].Type=CmResourceTypeMemory;r.R[i*2].u.Memory.Start.QuadPart=i?0x70006040:0x70006200;r.R[i*2].u.Memory.Length=0x40;
+        r.R[i*2+1].Type=CmResourceTypeInterrupt;r.R[i*2+1].u.Interrupt.Vector=i?69:78;
+    }
+    for(unsigned i=0;i<6;++i){r.R[i+4].Type=CmResourceTypeConnection;
+        r.R[i+4].u.Connection.Class=CM_RESOURCE_CONNECTION_CLASS_GPIO;r.R[i+4].u.Connection.Type=CM_RESOURCE_CONNECTION_TYPE_GPIO_IO;
+        r.R[i+4].u.Connection.IdLowPart=500+i;}
+    return r;
+}
+static VOID clean(void)
+{
+    CHECK(!claimed&&!device.Powered&&!clocked[0]&&!clocked[1]);
+    CHECK(!charging[0]&&!charging[1]);
+    for(unsigned i=0;i<2;++i)for(unsigned j=0;j<3;++j)CHECK(!device.Port[i].Gpio[j]);
+}
+int main(void)
+{
+    setup();RESOURCES r=resources();CHECK(Prepare(&device,&r,&r)==0);CHECK(map_count==2);
+    CHECK(EnterD0(&device,0)==0);unsigned entry_steps=steps-2;
+    CHECK(claimed&&device.Powered&&vhf_live);CHECK(report.Hat==8&&report.Buttons==0);
+    CHECK(Start(&device,0)==0&&device.Running);
+    for(unsigned i=0;i<2;++i){JC_PORT *p=&device.Port[i];Pump(p,time_ms);CHECK(p->State==DetectWait&&p->Due==time_ms+64);
+        ULONGLONG due=p->Due;unsigned old=steps;Pump(p,due-1);CHECK(steps==old);time_ms=due;Pump(p,time_ms);
+        CHECK(p->Online&&p->State==LinkActive&&!p->Gpio[TxPin]&&!tx_input[i]&&charging[i]);
+        CHECK(regs[i][Irda]==0xA&&regs[i][Lcr]==3&&regs[i][Mcr]==0x62);
+        p->Link.phase=JcApplyBaud;Pump(p,time_ms);CHECK(p->Link.phase==JcDisconnect&&regs[i][Lcr]==7);
+        p->Link.phase=JcRead;p->Link.sample=true;p->Link.last_input=time_ms;p->Link.buttons=i?8:0x400000;}
+    Submit(&device);CHECK(report.Buttons!=0);
+    // Stream loss neutralizes only its own half and never parses stale bytes.
+    device.Port[0].RxLost=TRUE;Pump(&device.Port[0],time_ms);Submit(&device);
+    CHECK(!device.Port[0].Link.sample&&device.Port[1].Link.sample&&report.Buttons==2);
+    // Stop drains timer before MMIO quiesce; failed HID release is retried.
+    fail_report=1;CHECK(Stop(&device,0)==0&&timer_stopped&&!device.Running);
+    CHECK(!device.Port[0].Online&&!device.Port[1].Online);fail_report=0;Submit(&device);CHECK(report.Buttons==0&&report.Hat==8);
+    CHECK(ExitD0(&device,0)==0);clean();unsigned old_reads=registers_read;
+    CHECK(!Receive(device.Port[0].Interrupt,0));CHECK(Disable(device.Port[0].Interrupt,&device)==0);CHECK(old_reads==registers_read);
+    CHECK(EnterD0(&device,0)==0);CHECK(device.Port[0].State==NeedDetect&&device.Port[0].Link.phase==JcOff);
+    CHECK(shutdown(&device,&r)==0&&map_count==0&&!vhf_live);clean();
+    // Every startup boundary failure cleans partial power/GPIO ownership.
+    for(unsigned mode=0;mode<2;++mode)for(unsigned f=1;f<=entry_steps;++f){
+        setup();CHECK(Prepare(&device,&r,&r)==0);steps=0;fail_at=f;after=mode;
+        CHECK(!NT_SUCCESS(EnterD0(&device,0)));fail_at=0;CHECK(shutdown(&device,&r)==0);clean();CHECK(map_count==0&&!vhf_live);
+    }
+    // Unknown boards never touch clock/power; all actual IDs are distinct.
+    for(unsigned b=0;b<5;++b){setup();CHECK(Prepare(&device,&r,&r)==0);board_id=0x4A430000+b;
+        NTSTATUS s=EnterD0(&device,0);CHECK(NT_SUCCESS(s)==(b==0||b==2||b==3));
+        if(b==1||b==4)CHECK(!claimed&&registers_written==0);
+        CHECK(shutdown(&device,&r)==0);clean();}
+    // Failed D0Exit retains a fault receipt, but Release must retire all OS resources.
+    for(unsigned mode=0;mode<2;++mode){setup();CHECK(Prepare(&device,&r,&r)==0);CHECK(EnterD0(&device,0)==0);
+        CHECK(Stop(&device,0)==0);fail_at=steps+3;after=mode;CHECK(!NT_SUCCESS(ExitD0(&device,0)));CHECK(device.Powered);
+        unsigned calls=steps;CHECK(!NT_SUCCESS(Release(&device,&r)));CHECK(map_count==0&&!vhf_live&&steps==calls);
+        fail_at=0;CHECK(Prepare(&device,&r,&r)==0);CHECK(EnterD0(&device,0)==0);
+        CHECK(shutdown(&device,&r)==0);clean();}
+    // METHOD_BUFFERED GPIO write requires a same-size echo; validate the real helper.
+    for(unsigned bad=1;bad<=2;++bad){setup();CHECK(Prepare(&device,&r,&r)==0);CHECK(EnterD0(&device,0)==0);
+        bad_echo=bad==1;short_io=bad==2;UCHAR on=1;
+        CHECK(GpioIo(&device.Port[0],ChargePin,&on)==STATUS_DEVICE_DATA_ERROR);
+        bad_echo=short_io=0;CHECK(shutdown(&device,&r)==0);clean();}
+    // Detection failure at each board/GPIO boundary cannot keep live input.
+    for(unsigned mode=0;mode<2;++mode)for(unsigned f=1;f<=4;++f){
+        setup();CHECK(Prepare(&device,&r,&r)==0);CHECK(EnterD0(&device,0)==0);
+        steps=0;fail_at=f;after=mode;device.Port[0].Link.sample=true;
+        Pump(&device.Port[0],time_ms);CHECK(device.Port[0].State==NeedDetect&&!device.Port[0].Link.sample&&!device.Port[0].Online);
+        fail_at=0;CHECK(shutdown(&device,&r)==0);clean();}
+    // Stuck CTS/TX is bounded, and partial/overlong writes are not success.
+    setup();CHECK(Prepare(&device,&r,&r)==0);CHECK(EnterD0(&device,0)==0);
+    JC_PORT *p=&device.Port[0];Pump(p,time_ms);time_ms=p->Due;Pump(p,time_ms);p->Link.sample=true;
+    regs[0][Lsr]=0;Pump(p,time_ms);time_ms+=300;Pump(p,time_ms);CHECK(p->State==NeedDetect&&!p->Online&&!p->Link.sample);
+    UCHAR tx[64]={0};CHECK(!Transmit(p,tx,37));CHECK(shutdown(&device,&r)==0);clean();
+    // Resource mismatch and rebalance use the new IDs, not stale handles.
+    for(unsigned f=0;f<8;++f){setup();RESOURCES bad=resources();
+        switch(f){case 0:bad.Count=9;break;case 1:bad.R[2]=bad.R[0];break;
+        case 2:bad.R[1].u.Interrupt.Vector=69;break;case 3:bad.R[3].Flags=1;break;
+        case 4:bad.R[4].u.Connection.Type=4;break;case 5:bad.R[5]=bad.R[4];break;
+        case 6:bad.R[0].u.Memory.Length=0x1000;break;case 7:bad.R[2].u.Memory.Start.QuadPart=0x70006300;break;}
+        CHECK(!NT_SUCCESS(Prepare(&device,&bad,&bad))&&map_count==0);}
+    for(unsigned f=1;f<=2;++f){setup();fail_at=f;CHECK(!NT_SUCCESS(Prepare(&device,&r,&r))&&map_count==0);}
+    setup();CHECK(Prepare(&device,&r,&r)==0);CHECK(shutdown(&device,&r)==0);
+    for(unsigned i=4;i<10;++i)r.R[i].u.Connection.IdLowPart+=1000;
+    CHECK(Prepare(&device,&r,&r)==0&&device.Port[1].Connection[2].LowPart==1505);
+    CHECK(shutdown(&device,&r)==0);clean();
+    printf("PASS: %u production lifecycle controls; startup faults, detect/baud, neutral/retry, terminal release after failed shutdown, GPIO echo, suspend/restart and resources (host model only)\n",checks);
+    return 0;
+}

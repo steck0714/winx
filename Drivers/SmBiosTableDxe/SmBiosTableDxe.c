@@ -43,6 +43,9 @@
 
 #include <Base.h>
 #include <Protocol/Smbios.h>
+#ifdef SWITCH_BOOT_CHAIN_HEKATE
+#include "../../Platforms/Switch/SwitchBoardDetect.h"
+#endif
 #include <IndustryStandard/SmBios.h>
 #include <Guid/SmBios.h>
 #include <Library/DebugLib.h>
@@ -611,15 +614,15 @@ BIOSInfoUpdateSmbiosType0 (
 
 VOID
 SysInfoUpdateSmbiosType1 (
-  VOID
+  IN CHAR8 *Product,
+  IN CHAR8 *Sku
   )
 {
-	char serialNo[13];
 
 	// Update string table before proceeds
-	mSysInfoType1Strings[1] = (CHAR8*) FixedPcdGetPtr(PcdSmbiosSystemModel);
-	mSysInfoType1Strings[2] = (CHAR8*) FixedPcdGetPtr(PcdSmbiosSystemRetailModel);
-	mSysInfoType1Strings[4] = (CHAR8*) FixedPcdGetPtr(PcdSmbiosSystemRetailModel);
+	mSysInfoType1Strings[1] = Product;
+	mSysInfoType1Strings[2] = Sku;
+	mSysInfoType1Strings[4] = Sku;
 
 	LogSmbiosData ((EFI_SMBIOS_TABLE_HEADER *)&mSysInfoType1, mSysInfoType1Strings, NULL);
 }
@@ -629,14 +632,14 @@ SysInfoUpdateSmbiosType1 (
 ************************************************************************/
 VOID
 BoardInfoUpdateSmbiosType2 (
-  VOID
+  IN CHAR8 *Product,
+  IN CHAR8 *Sku
   )
 {
-	char serialNo[13];
 
 	// Update string table before proceeds
-	mBoardInfoType2Strings[1] = (CHAR8*) FixedPcdGetPtr(PcdSmbiosSystemModel);
-	mBoardInfoType2Strings[2] = (CHAR8*) FixedPcdGetPtr(PcdSmbiosSystemRetailModel);
+	mBoardInfoType2Strings[1] = Product;
+	mBoardInfoType2Strings[2] = Sku;
 
 	LogSmbiosData ((EFI_SMBIOS_TABLE_HEADER *)&mBoardInfoType2, mBoardInfoType2Strings, NULL);
 }
@@ -867,9 +870,19 @@ SmBiosTableDxeInitialize (
 {
 	EFI_STATUS Status;
 
-	BIOSInfoUpdateSmbiosType0();
-	SysInfoUpdateSmbiosType1();
-	BoardInfoUpdateSmbiosType2();
+#ifdef SWITCH_BOOT_CHAIN_HEKATE
+  WINX_SWITCH_BOARD_INFO Board = WinxSwitchDetectBoard ();
+  CONST WINX_SWITCH_PRODUCT *Identity = WinxSwitchProduct (Board.Board);
+  CHAR8 *Product = Identity->Product;
+  CHAR8 *Sku = Identity->Sku;
+#else
+  CHAR8 *Product = (CHAR8 *)FixedPcdGetPtr (PcdSmbiosSystemModel);
+  CHAR8 *Sku = (CHAR8 *)FixedPcdGetPtr (PcdSmbiosSystemRetailModel);
+#endif
+
+  BIOSInfoUpdateSmbiosType0 ();
+  SysInfoUpdateSmbiosType1 (Product, Sku);
+  BoardInfoUpdateSmbiosType2 (Product, Sku);
 	EnclosureInfoUpdateSmbiosType3();
 	ProcessorInfoUpdateSmbiosType4(PcdGet32(PcdCoreCount));
 	CacheInfoUpdateSmbiosType7();

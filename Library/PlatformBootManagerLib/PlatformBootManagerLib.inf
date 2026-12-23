@@ -44,6 +44,8 @@
   SwitchVisuals.h
   ../../Platforms/Switch/SwitchBoardDetect.h
   WifiPrepareBoot.c
+  WindowsDevicePrepare.c
+  B01UsbPrepareBoot.c
   LiteGpuPowerCheck.c
   GpuHandoff.c
   GpuHandoff.h

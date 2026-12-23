@@ -25,7 +25,7 @@ typedef struct SWIFI_HARDWARE {
     WDFDEVICE Device;
     KSPIN_LOCK ProtocolLock;
     WDFWORKITEM InitializeWork;
-    WDFDMAENABLER Dma;
+    SWIFI_DMA_OWNER *Dma;
     SWIFI_PCIE_RESOURCES Bus;
     SWIFI_CHIP Chip;
     SWIFI_SHARED Shared;
@@ -81,8 +81,9 @@ _IRQL_requires_(PASSIVE_LEVEL)
 NTSTATUS SwifiHardwareStop(SWIFI_HARDWARE *H);
 
 /* ReleaseHardware: only frees/unmaps after a confirmed stop. On failure,
- * retain this context and its DMA objects; the caller must resolve hardware
- * isolation before allowing parent-object deletion. No failure is treated
+ * the independent DMA owner and image pin retain all common buffers even if
+ * WDF deletes this context. A new owner is refused until reboot or explicit
+ * confirmed retirement. No failure is treated
  * as successful DMA quiescence. */
 _IRQL_requires_(PASSIVE_LEVEL)
 NTSTATUS SwifiHardwareRelease(SWIFI_HARDWARE *H);

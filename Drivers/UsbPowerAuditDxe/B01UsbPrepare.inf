@@ -1,0 +1,53 @@
+[Defines]
+  INF_VERSION                    = 0x00010005
+  BASE_NAME                      = B01UsbPrepare
+  FILE_GUID                      = 7cb838ef-4ae0-43b7-b573-c847c719a442
+  MODULE_TYPE                    = UEFI_APPLICATION
+  VERSION_STRING                 = 1.0
+  ENTRY_POINT                    = B01UsbPrepareMain
+
+[Sources.common]
+  UsbPowerAudit.c
+  t214/usb-host.h
+
+[Packages]
+  MdePkg/MdePkg.dec
+  MdeModulePkg/MdeModulePkg.dec
+  ArmPkg/ArmPkg.dec
+  NintendoSwitchPkg/NintendoSwitch.dec
+
+[LibraryClasses]
+  UefiApplicationEntryPoint
+  UefiBootServicesTableLib
+  DxeServicesTableLib
+  DxeServicesLib
+  UefiLib
+  BaseLib
+  BaseMemoryLib
+  IoLib
+  PrintLib
+  CacheMaintenanceLib
+  ArmLib
+  I2cLib
+  ClockLib
+  NonDiscoverableDeviceRegistrationLib
+
+[Protocols]
+  gEfiLoadedImageProtocolGuid
+  gPmicProtocolGuid
+  gEfiSimpleTextOutProtocolGuid
+  gEdkiiNonDiscoverableDeviceProtocolGuid
+  gEfiDevicePathProtocolGuid
+  gEfiPciIoProtocolGuid
+  gEfiDriverBindingProtocolGuid
+  gEfiComponentName2ProtocolGuid
+  gEfiUsb2HcProtocolGuid
+  gEfiUsbIoProtocolGuid
+  gEfiBlockIoProtocolGuid
+  gEfiSimpleFileSystemProtocolGuid
+
+[Guids]
+  gEfiAcpi20TableGuid
+
+[BuildOptions]
+  GCC:*_*_AARCH64_CC_FLAGS = -DT214_USB_PREPARE=1 -DSWITCH_B01_USB=1

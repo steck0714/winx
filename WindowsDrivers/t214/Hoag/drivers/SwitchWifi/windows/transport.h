@@ -6,6 +6,7 @@
 #include <wdf.h>
 #include "../core/msgbuf_ring.h"
 #include "resources.h"
+#include "dma_owner.h"
 
 typedef struct SWIFI_WIN_INDEX {
     PVOID Address;
@@ -17,7 +18,7 @@ typedef struct SWIFI_WIN_RING {
     swifi_ring Core;
     SWIFI_WIN_INDEX Host;
     SWIFI_WIN_INDEX Peer;
-    WDFCOMMONBUFFER Buffer;
+    SWIFI_DMA_BUFFER *Buffer;
     PHYSICAL_ADDRESS LogicalAddress;
 } SWIFI_WIN_RING;
 
@@ -61,12 +62,12 @@ struct SWIFI_WIN_TRANSPORT {
 };
 
 _IRQL_requires_(PASSIVE_LEVEL)
-NTSTATUS SwifiWinCreateDma(WDFDEVICE Device, WDFDMAENABLER *Dma);
+NTSTATUS SwifiWinCreateDma(WDFDEVICE Device, SWIFI_DMA_OWNER **Dma);
 
 /* Allocate before publishing ring descriptors to firmware. Index memory is
  * supplied by the platform's TCM/host-index mapping and outlives the ring. */
 _IRQL_requires_(PASSIVE_LEVEL)
-NTSTATUS SwifiWinCreateRing(WDFDMAENABLER Dma, SWIFI_WIN_RING *Ring,
+NTSTATUS SwifiWinCreateRing(SWIFI_DMA_OWNER *Dma, SWIFI_WIN_RING *Ring,
     SWIFI_WIN_INDEX Host, SWIFI_WIN_INDEX Peer, USHORT Depth,
     USHORT ItemSize, BOOLEAN HostProduces, UCHAR CompletionPrefix);
 

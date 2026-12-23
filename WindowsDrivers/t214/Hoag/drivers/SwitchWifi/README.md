@@ -2,7 +2,160 @@
 
 Windows ARM64 driver for the BCM4356A3 PCIe radio on Switch Lite (HDH-001).
 
-**Version 0.5.5** automatically reconnected to a saved WPA2-Personal network, obtained an IPv4 lease and default gateway via DHCP, and reached the Internet on Windows 11 23H2. Sustained throughput and group rekey still need measurement. Supply the board firmware and calibration separately. [Runtime diagnostics](#on-device-status)
+**0.5.8.0 candidate — DMA ownership after failed removal, November 29.**
+The existing chip-stop, endpoint-reset and ACPI-isolation sequence remains the
+release authority. If all three fail, HAL common buffers now belong to a
+separate nonpaged owner instead of WDF children that parent disposal could free.
+The owner retains the DMA adapter, PDO reference and a dormant driver-image
+thread pin. A second owner is refused while the first remains unresolved.
+Confirmed retirement frees buffers through the original HAL adapter and joins
+the pin thread. There is no polling thread, new reset or packet-path copy.
+
+The adapter uses the former KMDF common-buffer contract: version 3, PCI bus,
+32-bit scatter/gather logical addresses, 64-byte alignment and HAL-controlled
+cache policy. No physical-address substitution or AFI bypass is added. The
+existing packet, flow, completion, interrupt and barrier rules remain intact.
+`tests/test-dma-owner.py` exercises the actual owner, shared wrappers and
+stop/release bodies, including all three isolation successes, all failures
+followed by modeled WDF parent deletion, allocation errors and concurrent cold
+allocation/free. These are host models, not physical failure injection.
+`DmaOwnershipRevision=0x00050800` in the service key is written by the loaded
+DriverEntry for acceptance diagnostics; it is never read as configuration.
+Physical acceptance and baseline promotion are still pending.
+
+**0.5.7.0 — owner-confirmed usable on the Lite, November 12.**
+After the signed update was staged on the SD card and all five installation
+files passed readback, the owner confirmed that Wi-Fi 0.5.7 works. This is
+physical basic-connectivity feedback, not a repeated-reconnect or sustained
+transfer result. SSH at 16:15:57 UTC independently confirms `oem88.inf`,
+version **0.5.7.0**, adapter **Code 0**, and the exact installed SYS hash.
+Installed SYS SHA256 is
+`61fa3cae2790e0e97fe6c94842cdf809f677fe91e7691e92d09d8e95cfb1d865`;
+source commit is `125b618c366ff22863468057243278c2f60a36db`.
+The same binding and SYS hash were reverified at 2026-11-13 00:25–00:26 UTC;
+after the SD 0.5.1.1 restart, the inventory at 00:54 UTC still selects
+**0.5.7.0 / `oem88.inf`**. This adds version evidence, not sustained-link
+or repeated-reconnect acceptance.
+
+The November 12 SD-card inspection confirms that 0.5.6.0 and its `oem87.inf`
+binding were present before this update and the SYS hash matched the installation
+record below. The driver did not disappear from DriverStore. The retained
+report records runtime failure `0xc00000b5` (`STATUS_IO_TIMEOUT`). Two recent
+association attempts fail after approximately ten seconds, followed about
+two seconds later by Kernel-PnP device-management event 1011 for the adapter.
+
+The source has a definite failure-policy defect: after sending a disconnect,
+the two-second timer unconditionally poisons the adapter if no terminal
+firmware event arrives, even when the radio has already disconnected.
+0.5.7 queries `WLC_GET_BSSID` at that deadline. A zero BSSID or
+`BCME_NOTASSOCIATED` completes normal disconnect cleanup and permits another
+connection; a still-associated, malformed or failed query retains the failure
+path. Down-events also confirm current firmware state so a delayed event for
+the previous attempt cannot discard a newly established link to the same AP.
+The hardware/DMA failure teardown and `WdfDeviceFailedNoRestart` policy are
+unchanged; a lost event alone no longer establishes an unrecoverable failure.
+
+The previous report cannot distinguish a disconnect-command timeout from a
+missing disconnect-event timeout. Their two-second intervals can look alike;
+the offline records do not prove which occurred on this device or explain
+the initial connection drop. The appended `leave=phase/status` report now
+distinguishes command execution (1), waiting for its event (2), state readback
+(3), and confirmed disconnect (4); 0 means no leave in the current attempt.
+
+The old timer fails an actual-function host regression for an already-down
+radio without an event. The corrected timer/readback passes that case,
+`BCME_NOTASSOCIATED`, stale-event/new-link, malformed-reply, real-I/O-failure
+and inactive/deadline controls. All 14 host controls pass with ASan/UBSan,
+and the ARM64 KMDF/WiFiCx driver compiles and links. These results use OS/radio
+substitutes. The later owner feedback above confirms basic operation;
+repeated reconnect and sustained-link stability remain unverified.
+
+References checked for this repair:
+
+- [Microsoft WiFiCx sample](https://github.com/microsoft/Windows-driver-samples/tree/d49bb7d72f3651952b2b6e4ad28d14fe2247eb69/network/wlan/wificx):
+  `WifiIhvDisconnect` and `WDI_TASK_DISCONNECT` transition handling illustrate
+  connection cleanup and M3/M4 completion. Its radio is simulated, not BCM4356.
+- [WDF failure reporting](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/wdfdevice/nf-wdfdevice-wdfdevicesetfailed):
+  device failure is for an unrecoverable hardware/software error; distinguish
+  that from an ordinary failed association or completed disconnect.
+- [Switchroot brcmfmac](https://github.com/CTCaer/switch-l4t-kernel-4.9/blob/2d0059fd3167a8df756de2aa0489d4aa70a9fc15/drivers/net/wireless/broadcom/brcm80211/brcmfmac/cfg80211.c):
+  same-radio protocol reference; `brcmf_cfg80211_disconnect` and
+  `brcmf_link_down` clear connection state independently of device removal.
+- [Lenovo BCM4356 PCIe Windows package](https://support.lenovo.com/us/en/downloads/ds105863-broadcom-bcm4356-wireless-lan-driver-for-windows-10-64-bit-thinkpad):
+  same-chip Windows 10 64-bit package, version 1.558.53.1. It is a binary
+  distribution, not an ARM64 source implementation. The GitHub search did
+  not locate a usable same-chip Windows ARM64 open-source driver.
+
+**2026-11-12 physical result:** the owner reports that Wi-Fi is substantially
+recovered with **0.5.6.0**. A subsequent SSH session independently confirmed
+that Windows installed `oem87.inf` on `ACPI\SWOA0D01\0` and that the selected
+`switchwifi.sys` has SHA-256
+`39eeeca3362014e34c45208097d9b3ba96ff9b48da1a20da818e2c938babaa55`, matching
+the delivered driver. This establishes package installation and restored
+network/SSH access; it is not sustained-throughput, reconnect-cycle or group-rekey
+acceptance. The owner's qualification is retained: basic recovery, not a claim
+that every Wi-Fi issue is resolved.
+Windows reports the current link as 802.11n, WPA2-Personal/CCMP, 2.4 GHz channel
+11. This observation does not establish 5 GHz behavior or the AP's group cipher.
+
+**Version 0.5.6** adds WPA2-Personal with CCMP unicast and TKIP multicast for
+mixed WPA/WPA2 access points. Candidate selection, generated association RSN,
+firmware `wsec`, WDI association results, multicast capabilities and 32-byte GTK
+installation/removal now agree on the selected group cipher. Windows supplies
+TKIP MIC material in RX/TX order, which is already the Broadcom station order;
+do not repeat brcmfmac's Linux-specific MIC-half swap. Unicast remains CCMP.
+Candidate selection also checks a supplied beacon when a supplied probe response
+cannot match, without falling back to cached security after an explicit mismatch.
+
+Firmware-owned empty RXPOST buffers now acquire association/key state when a
+packet completes, instead of retaining the state from when storage was posted.
+The actual receive/join/indication functions pass a host regression covering
+retained buffers, repeated reconnects, bridged EAPOL and queued-key boundaries.
+Mixed-group RSN/GTK host controls and the ARM64 driver build pass. The physical
+installation result above is separate from those local checks.
+
+Version 0.5.5 connected to a saved WPA2-Personal network after boot, obtained an
+IPv4 lease and default gateway via DHCP, and reached the Internet on Windows 11
+23H2. That result did not establish repeated disconnect/reconnect support.
+The `qmjd1908` device log rejected a candidate before firmware association;
+a Mac scan reported channel 11 and WPA/WPA2 mixed support. The AP's raw RSN IE
+was not available, so those earlier facts do not prove which individual change
+restored the owner's connection. 0.5.6 also adds specific rejection bits
+in the upper 16 bits of `select`'s final field
+(`SWIFI_BSS_*` in `core/station_security.h`), while retaining the existing low
+bits and the host's permitted cipher policy. It does not log passwords or management frames.
+Sustained throughput and group rekey still need measurement. Supply the board
+firmware and calibration separately. [Runtime diagnostics](#on-device-status)
+
+TKIP MIC failures reach Windows with the installed GTK index. Broadcom does not
+identify a key index in that event; if two GTKs overlap or an indication cannot
+be delivered, the driver disconnects and holds TKIP associations for 60 seconds
+instead of inventing a WDI key index. CCMP-only associations remain available.
+Wire formats follow [Switchroot brcmfmac](https://github.com/CTCaer/switch-l4t-kernel-4.9/blob/linux-5.1.2/drivers/net/wireless/broadcom/brcm80211/brcmfmac/cfg80211.c)
+and [Windows TKIP key material ordering](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/windot11/ns-windot11-dot11_key_algo_tkip_mic).
+
+## WinX source synchronization and selected Lite package
+
+The vendored shared core/Windows implementation follows the accepted companion
+revision `fbc9fb24fb24fffd46dfab07b7472ee8e4fc07bc` (package **0.5.8.0**),
+including the independent DMA owner, receive/reconnect and join-timeout changes.
+The existing WinX `SWITCH_WIFI_ERISTA` hardware-ID selector is retained; the
+Icosa INF uses the same shared-code version with its distinct ID and catalog.
+Its hardware path is not qualified by the Lite result.
+
+On Lite, the selected signed SYS is
+`332273de65d52202bd7af3b7f99f2dea96a056db706858763a7f1af948c5c7b2`,
+with INF SHA-256
+`60185b4916864a1cda772adb5b12477df90db64f82d274cd79bcc9ed08f6cf2f`.
+Code 0, selected version 0.5.8.0 and the exact installed-file hash were checked
+again in the November 30 GPU acceptance. The earlier owner qualification
+records 1 MiB transfers in each direction across candidate/rebind/rollback and
+promotion stages; it does not establish sustained throughput or all sleep/reset
+conditions. Occasional Wi-Fi loss has still been reported.
+[Exact Lite component receipt](https://github.com/ruje0504-2/mesa-switch-woa/blob/d6672c8042911cfac4ce0465896e3093f73f5ab4/tegra-x1-wddm/docs/four-board-lite-20261130/permanent-permission.json).
+
+This import reuses the existing qualified source and evidence. No new build,
+test or hardware operation was run for the source synchronization.
 
 ## Implementation and earlier bring-up
 
@@ -25,7 +178,8 @@ transaction IDs, response IDs and command numbers distinguish completions from
 stale messages. Timeouts stop reuse until endpoint recovery.
 
 `core/msgbuf_ring.c` now connects that packet core to producer/consumer rings.
-`windows/transport.c` provides the KMDF DMA common buffers, TCM or host-memory
+`windows/dma_owner.c` owns HAL common buffers independently of WDF deletion.
+`windows/transport.c` provides TCM or host-memory
 indices, mailbox ISR, bounded DPC dispatch and interrupt quiescence. Each DPC
 handles at most 32 entries per completion ring, rotating which ring goes first;
 more work queues another DPC. Runtime traffic uses hardware interrupts, not a
@@ -59,6 +213,10 @@ Skipping networking during OOBE only affects first setup.
 - Packets stay owned until a matching completion; ring-full retries leave
   ownership with the caller. A generation-tagged request ID rejects duplicate
   or late completions without releasing a newer packet.
+- Empty RXPOST storage belongs to the firmware transport, not an association.
+  Completed packets carry the current association/key epoch; queued packets
+  are still rejected if that epoch changes before delivery to the OS. This
+  follows Switchroot's [brcmfmac RX completion path](https://github.com/CTCaer/switch-l4t-kernel-4.9/blob/linux-5.1.2/drivers/net/wireless/broadcom/brcm80211/brcmfmac/msgbuf.c).
 - The transport strips the firmware completion-ring prefix before dispatch.
   RX packet offset uses the per-message value when nonzero, otherwise the
   firmware's shared RX offset. Bounds are checked before handing data upward.

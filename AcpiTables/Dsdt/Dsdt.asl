@@ -19,7 +19,10 @@
 #if defined(SWITCH_WIFI_RUNTIME) || defined(SWITCH_WIFI_ERISTA)
 #include "../../WindowsDrivers/t214/Hoag/drivers/SwitchWifi/platform/tegra_resources.h"
 #endif
-#ifdef SWITCH_LITE_GPU
+#if defined(SWITCH_ERISTA_GPU) || defined(SWITCH_OLED_GPU) || defined(SWITCH_IOWA_GPU)
+#include "../../Platforms/Switch/SwitchBoardRegisters.h"
+#endif
+#if defined(SWITCH_ERISTA_GPU) || defined(SWITCH_LITE_GPU) || defined(SWITCH_OLED_GPU) || defined(SWITCH_IOWA_GPU)
 #include "../../WindowsDrivers/t214/Hoag/drivers/TegraGpu/platform/t214_resources.h"
 #endif
 
@@ -127,7 +130,12 @@ DefinitionBlock("DsdtTable.aml", "DSDT", 1, "NVIDIA", "TEGRA210", EFI_ACPI_ARM_O
 
             Method (_STA, 0, NotSerialized)
             {
+#ifdef SWITCH_JOYCON
+                // JYC0 exclusively owns UART-B and its GSI in this profile.
+                Return (Zero)
+#else
                 Return (0x0F)
+#endif
             }
         }
 
@@ -296,7 +304,7 @@ DefinitionBlock("DsdtTable.aml", "DSDT", 1, "NVIDIA", "TEGRA210", EFI_ACPI_ARM_O
         // Enabled with -D SWITCH_ACPI_XHCI=1. UNTESTED ON HARDWARE.
         Device (XHC0)
         {
-#if defined(SWITCH_ACPI_SWOA_ENABLE) || defined(SWITCH_LITE_XUSB)
+#if defined(SWITCH_ACPI_SWOA_ENABLE) || (defined(SWITCH_LITE_XUSB) || defined(SWITCH_B01_USB))
             // Layout verified on hardware by hayato41200/Windows-for-Switch (R378):
             // PNP0D10 binds the inbox USBXHCI, _CCA = 0 declares the controller
             // non-cache-coherent (the xHCI DMA buffers are not snooped), and the FPCI
@@ -311,7 +319,7 @@ DefinitionBlock("DsdtTable.aml", "DSDT", 1, "NVIDIA", "TEGRA210", EFI_ACPI_ARM_O
             Name (_CRS, ResourceTemplate ()
             {
                 Memory32Fixed (ReadWrite, 0x70090000, 0x00008000)
-#ifdef SWITCH_LITE_XUSB
+#if defined(SWITCH_LITE_XUSB) || defined(SWITCH_B01_USB)
                 Interrupt (ResourceConsumer, Level, ActiveHigh, Exclusive) { 71 }
 #else
                 Memory32Fixed (ReadWrite, 0x70098000, 0x00001000)
@@ -335,7 +343,7 @@ DefinitionBlock("DsdtTable.aml", "DSDT", 1, "NVIDIA", "TEGRA210", EFI_ACPI_ARM_O
                 Return (GCRS (0x70090000, 0x8000, 0x47))
             }
 #endif
-#if !defined(SWITCH_ACPI_USB_SELECT) && (defined(SWITCH_ACPI_SWOA_ENABLE) || defined(SWITCH_LITE_XUSB))
+#if !defined(SWITCH_ACPI_USB_SELECT) && (defined(SWITCH_ACPI_SWOA_ENABLE) || (defined(SWITCH_LITE_XUSB) || defined(SWITCH_B01_USB)))
             // R389 (hayato41200/Windows-for-Switch): hidden unless UsbPowerAuditDxe brought XUSB up.
             // It patches this byte (AML 08 'XSTA' 0A 10) to 0x0F and fixes the DSDT checksum.
             // usbxhci touching an XUSB that was never started froze Windows at the logo.
@@ -351,26 +359,37 @@ DefinitionBlock("DsdtTable.aml", "DSDT", 1, "NVIDIA", "TEGRA210", EFI_ACPI_ARM_O
                 }
 
                 Return (Zero)
-#elif defined(SWITCH_ACPI_SWOA_ENABLE) || defined(SWITCH_LITE_XUSB)
+#elif defined(SWITCH_ACPI_SWOA_ENABLE) || (defined(SWITCH_LITE_XUSB) || defined(SWITCH_B01_USB))
+#ifdef SWITCH_B01_USB
+                If (\_SB.GPU0._STA () != 0x0F) { Return (Zero) }
+#endif
                 Return (XSTA)
 #else
                 Return (0x0F)
 #endif
             }
         }
-#ifdef SWITCH_LITE_XUSB
+#if defined(SWITCH_LITE_XUSB) || defined(SWITCH_B01_USB)
         // The inbox host driver owns the xHCI aperture and SPI 39. XFW0
         // services the Falcon mailbox on SPI 40 and the B01 lane-5 LFPS field.
         Device (XFW0)
         {
+#ifdef SWITCH_B01_USB
+            Name (_HID, "SWOA0D03")
+#else
             Name (_HID, "SWOA0D02")
+#endif
             Name (_UID, Zero)
             Name (_CRS, ResourceTemplate () {
                 Memory32Fixed (ReadWrite, 0x70098000, 0x1000)
                 Memory32Fixed (ReadWrite, 0x7009F5A0, 4)
                 Interrupt (ResourceConsumer, Level, ActiveHigh, Exclusive) { 72 }
             })
+#ifdef SWITCH_B01_USB
+            Method (_STA, 0) { Return (\_SB.XHC0._STA ()) }
+#else
             Method (_STA, 0) { Return (\_SB.XHC0.XSTA) }
+#endif
         }
 #endif
 #endif

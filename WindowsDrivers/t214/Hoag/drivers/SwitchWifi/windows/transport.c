@@ -55,17 +55,10 @@ static VOID SwifiBarrier(PVOID Context)
     KeMemoryBarrier();
 }
 
-NTSTATUS SwifiWinCreateDma(WDFDEVICE Device, WDFDMAENABLER *Dma)
+NTSTATUS SwifiWinCreateDma(WDFDEVICE Device, SWIFI_DMA_OWNER **Dma)
 {
-    WDF_DMA_ENABLER_CONFIG Config;
     WdfDeviceSetAlignmentRequirement(Device, 63);
-    WDF_DMA_ENABLER_CONFIG_INIT(&Config, WdfDmaProfileScatterGatherDuplex,
-        SWIFI_PACKET_SIZE);
-    /* Use HAL's logical addresses/IOMMU mapping, not MmGetPhysicalAddress
-     * or the UEFI probe's AFI-ASID bypass. The bus must expose real DMA
-     * capabilities and noncoherent ARM64 (_CCA=0) resource ownership. */
-    Config.WdmDmaVersionOverride = 3;
-    return WdfDmaEnablerCreate(Device, &Config, WDF_NO_OBJECT_ATTRIBUTES, Dma);
+    return SwifiDmaCreate(Device, SWIFI_PACKET_SIZE, Dma);
 }
 
 static BOOLEAN SwifiValidIndex(SWIFI_WIN_INDEX Index)
@@ -74,7 +67,7 @@ static BOOLEAN SwifiValidIndex(SWIFI_WIN_INDEX Index)
         !((ULONG_PTR)Index.Address & (Index.Width - 1));
 }
 
-NTSTATUS SwifiWinCreateRing(WDFDMAENABLER Dma, SWIFI_WIN_RING *Ring,
+NTSTATUS SwifiWinCreateRing(SWIFI_DMA_OWNER *Dma, SWIFI_WIN_RING *Ring,
     SWIFI_WIN_INDEX Host, SWIFI_WIN_INDEX Peer, USHORT Depth,
     USHORT ItemSize, BOOLEAN HostProduces, UCHAR CompletionPrefix)
 {
@@ -82,7 +75,6 @@ NTSTATUS SwifiWinCreateRing(WDFDMAENABLER Dma, SWIFI_WIN_RING *Ring,
     NTSTATUS Status;
     SIZE_T Length = (SIZE_T)Depth * ItemSize;
     PVOID Memory;
-    WDF_COMMON_BUFFER_CONFIG Config;
     if (!SwifiValidIndex(Host) || !SwifiValidIndex(Peer) || Depth < 2 ||
         ItemSize < 8 || ItemSize > SWIFI_TX_ITEM_SIZE ||
         CompletionPrefix > ItemSize - 8 || (HostProduces && CompletionPrefix))
@@ -92,20 +84,11 @@ NTSTATUS SwifiWinCreateRing(WDFDMAENABLER Dma, SWIFI_WIN_RING *Ring,
     RtlZeroMemory(Ring, sizeof(*Ring));
     Ring->Host = Host;
     Ring->Peer = Peer;
-    WDF_COMMON_BUFFER_CONFIG_INIT(&Config, 63);
-    Status = WdfCommonBufferCreateWithConfig(Dma, Length, &Config,
-        WDF_NO_OBJECT_ATTRIBUTES, &Ring->Buffer);
+    Status = SwifiDmaAllocate(Dma, Length, &Ring->Buffer);
     if (!NT_SUCCESS(Status))
         return Status;
-    Memory = WdfCommonBufferGetAlignedVirtualAddress(Ring->Buffer);
-    Ring->LogicalAddress = WdfCommonBufferGetAlignedLogicalAddress(Ring->Buffer);
-    if (Ring->LogicalAddress.QuadPart < 0 ||
-        (ULONGLONG)Ring->LogicalAddress.QuadPart > MAXULONG ||
-        Length - 1 > MAXULONG - (ULONGLONG)Ring->LogicalAddress.QuadPart) {
-        SwifiWinDeleteRingAfterReset(Ring); /* Not published yet. */
-        return STATUS_CONFLICTING_ADDRESSES;
-    }
-    RtlZeroMemory(Memory, Length);
+    Memory = Ring->Buffer->Memory;
+    Ring->LogicalAddress = Ring->Buffer->Logical;
     if (swifi_ring_init(&Ring->Core, &Ops, Ring, Memory, Length,
         Depth, ItemSize, HostProduces, CompletionPrefix) != SWIFI_OK) {
         SwifiWinDeleteRingAfterReset(Ring);
@@ -117,7 +100,7 @@ NTSTATUS SwifiWinCreateRing(WDFDMAENABLER Dma, SWIFI_WIN_RING *Ring,
 VOID SwifiWinDeleteRingAfterReset(SWIFI_WIN_RING *Ring)
 {
     if (Ring->Buffer)
-        WdfObjectDelete(Ring->Buffer);
+        SwifiDmaFreeAfterStop(Ring->Buffer);
     RtlZeroMemory(Ring, sizeof(*Ring));
 }
 

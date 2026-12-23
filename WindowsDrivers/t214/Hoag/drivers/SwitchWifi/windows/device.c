@@ -120,5 +120,13 @@ NTSTATUS DriverEntry(PDRIVER_OBJECT Driver, PUNICODE_STRING RegistryPath)
 {
     WDF_DRIVER_CONFIG Config;
     WDF_DRIVER_CONFIG_INIT(&Config, DeviceAdd);
-    return WdfDriverCreate(Driver, RegistryPath, WDF_NO_OBJECT_ATTRIBUTES, &Config, WDF_NO_HANDLE);
+    NTSTATUS Status = WdfDriverCreate(Driver, RegistryPath, WDF_NO_OBJECT_ATTRIBUTES, &Config, WDF_NO_HANDLE);
+    if (NT_SUCCESS(Status)) {
+        /* Observation only, never a policy input. Distinguish an actually
+         * loaded image from a new file staged over an older running driver. */
+        ULONG Revision = 0x00050800;
+        (VOID)RtlWriteRegistryValue(RTL_REGISTRY_SERVICES, L"switchwifi",
+            L"DmaOwnershipRevision", REG_DWORD, &Revision, sizeof(Revision));
+    }
+    return Status;
 }

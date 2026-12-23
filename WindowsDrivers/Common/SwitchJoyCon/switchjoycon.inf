@@ -1,0 +1,43 @@
+[Version]
+Signature="$WINDOWS NT$"
+Class=HIDClass
+ClassGuid={745a17a0-74d3-11d0-b6fe-00a0c90f57da}
+Provider=%Provider%
+CatalogFile=switchjoycon.cat
+DriverVer=11/30/2026,0.1.0.0
+PnpLockdown=1
+
+[Manufacturer]
+%Provider%=Models,NTarm64
+[Models.NTarm64]
+%Device%=JoyCon,ACPI\SWOA0910
+[JoyCon.NT]
+CopyFiles=DriverFiles
+[JoyCon.NT.HW]
+AddReg=Hardware
+[Hardware]
+HKR,,LowerFilters,0x00010000,"vhf"
+[JoyCon.NT.Services]
+AddService=switchjoycon,0x00000002,Service
+[Service]
+DisplayName=%Device%
+ServiceType=1
+StartType=3
+ErrorControl=1
+ServiceBinary=%13%\switchjoycon.sys
+[JoyCon.NT.Wdf]
+KmdfService=switchjoycon,Framework
+[Framework]
+KmdfLibraryVersion=1.15
+[DestinationDirs]
+DriverFiles=13
+[DriverFiles]
+switchjoycon.sys
+[SourceDisksNames]
+1=%Disk%,,,
+[SourceDisksFiles]
+switchjoycon.sys=1
+[Strings]
+Provider="SwitchWOA"
+Device="Switch Detachable Rail Gamepad"
+Disk="Switch Rail Gamepad Driver"

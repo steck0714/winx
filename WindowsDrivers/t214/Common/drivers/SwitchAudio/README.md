@@ -1,0 +1,7 @@
+# Iowa/Aula audio candidate
+
+`switchb01audio` reuses the existing Hoag PortCls/WaveRT implementation with a B01-only power lifecycle. SWOA0C03/0C04 are distinct Iowa/Aula ACPI bindings. The driver validates HIDREV/ODM4 and live APE/I2S clocks before register access. The firmware `SWITCH_B01_AUDIO` option selects the shared NX codec initialization, I2S1 pinmux and audio/audio-hv 1.8 V pad path from pinned Switchroot sources, without enabling the Lite resource bundle.
+
+PortCls owns device power requests. The candidate gates stream MMIO, joins the headphone worker and mutes outputs before D3; it restores its saved AHUB configuration and restarts the SPB/PV6 worker in D0. DMA uses a new counter epoch and is reprogrammed from the retained WaveRT buffer on RUN. Missing platform clocks or a failed codec/jack reopen leaves audio unavailable and recorded rather than touching a dead aperture. Firmware retains APE rail/clock ownership; the driver does not invent PMIC/CAR programming. The current platform does not advertise S3; any deeper power-retention scheme needs its own platform integration and physical evidence.
+
+The old Lite package remains separately bound. New firmware and SYS are local unsigned candidates. `tests/test-power.py` exercises production lifecycle logic with host substitutes, not physical playback. Actual speaker/headphone routing, audible playback, D0 transitions and buffer continuity must be validated on each model. USB-C/DP audio is not implemented by this speaker/headphone driver.
